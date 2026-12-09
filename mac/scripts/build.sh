@@ -87,9 +87,10 @@ APPEX="$APP/Contents/PlugIns/ClockOfficeWidget.appex"
 if [ -n "${CLOCKOFFICE_SDK:-}" ]; then export SDKROOT="$CLOCKOFFICE_SDK"; fi
 if ! swift build -c release >build/swift-build.log 2>&1; then
   OLDER=""
-  if [ -z "${CLOCKOFFICE_SDK:-}" ]; then
+  # Only this one failure is retried: any other compile error is shown as it is.
+  if [ -z "${CLOCKOFFICE_SDK:-}" ] && grep -q "could not be found for macro" build/swift-build.log; then
     NOW="$(xcrun --show-sdk-path 2>/dev/null || true)"; NOW="$(cd "$NOW" 2>/dev/null && pwd -P || echo "$NOW")"
-    for sdk in $(ls -d "$(xcode-select -p)"/SDKs/MacOSX[0-9]*.*.sdk 2>/dev/null | sort -t X -k 3 -V -r); do
+    for sdk in $(ls -d "$(xcode-select -p)"/SDKs/MacOSX[0-9]*.*.sdk 2>/dev/null | sort -V -r); do
       [ "$(cd "$sdk" && pwd -P)" = "$NOW" ] && continue
       OLDER="$sdk"; break
     done

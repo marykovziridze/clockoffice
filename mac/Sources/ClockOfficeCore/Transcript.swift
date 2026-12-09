@@ -179,15 +179,25 @@ public extension Transcript {
 
     private static let userMark = Data(#""type":"user""#.utf8)
     private static let assistantMark = Data(#""type":"assistant""#.utf8)
+    private static let queuedMark = Data(#""queued_command""#.utf8)
 
     private static func turns(in lines: [Data.SubSequence]) -> [Turn] {
         var turns: [Turn] = []
         for (n, raw) in lines.enumerated() {
             // Skip the bulk (request blobs, attachments) without parsing it: only lines that say they are a
             // user or assistant message are read, however long they are.
-            guard raw.range(of: userMark) != nil || raw.range(of: assistantMark) != nil,
-                  let o = (try? JSONSerialization.jsonObject(with: Data(raw))) as? [String: Any],
-                  let type = o["type"] as? String, type == "user" || type == "assistant",
+            guard raw.range(of: userMark) != nil || raw.range(of: assistantMark) != nil || raw.range(of: queuedMark) != nil,
+                  var o = (try? JSONSerialization.jsonObject(with: Data(raw))) as? [String: Any],
+                  var type = o["type"] as? String else { continue }
+            // A message the user sent while the session was working is kept as a queued prompt, not as a message
+            // of theirs: it never showed (and the bubble shown at once after sending waited for it in vain).
+            if type == "attachment" {
+                guard let a = o["attachment"] as? [String: Any], a["type"] as? String == "queued_command",
+                      a["commandMode"] as? String == "prompt", let prompt = a["prompt"] else { continue }
+                type = "user"
+                o["message"] = ["content": prompt]
+            }
+            guard type == "user" || type == "assistant",
                   (o["isSidechain"] as? Bool) != true, (o["isMeta"] as? Bool) != true,
                   // The long note Claude Code writes after it compacts a conversation is stored as if the user had
                   // typed it; it filled the whole view as the user's message.
@@ -216,6 +226,14 @@ public extension Transcript {
                       !said.hasPrefix("[Request interrupted by user"),
                       !said.hasPrefix("This session is being continued from a previous conversation") else { continue }
                 // A screenshot the user dragged in is named in their words by its path.
+                // A message this app typed carries its files as "(file: …)" (paths with spaces in double quotes): its
+                // pictures show as pictures and the list itself goes, as in the bubble shown when it was sent.
+                if let a = Reply.attached(said) {
+                    let shown = Reply.shown(words: a.words, files: a.files)
+                    if !shown.pictures.isEmpty { pictures = shown.pictures }
+                    turns.append(Turn(id: id, who: .you, text: Redactor.redact(shown.words), at: at, pictures: pictures))
+                    continue
+                }
                 pictures += Words.shots(in: said).filter { !pictures.contains($0) }
                 turns.append(Turn(id: id, who: .you, text: Words.tidyPrompt(Redactor.redact(said)), at: at, pictures: pictures))
             } else {
