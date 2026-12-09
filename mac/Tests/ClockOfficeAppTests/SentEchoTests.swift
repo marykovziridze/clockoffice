@@ -71,3 +71,19 @@ private let echo = Store.Echo(words: "look", pictures: ["/tmp/a.png"], at: sentA
     #expect(turns.map(\.id) == ["first"])
     #expect(turns.map(\.text) == ["Done."])
 }
+
+@Test func aDropOnTheWindowIsTakenAsAFileThenAPromiseThenAPicture() {
+    #expect(Attach.route(readableFiles: 1, promises: 1, picture: true) == .files)
+    // A file that is named but cannot be read counts for nothing: the promise or the picture is taken instead.
+    #expect(Attach.route(readableFiles: 0, promises: 1, picture: true) == .promises)
+    #expect(Attach.route(readableFiles: 0, promises: 0, picture: true) == .picture)
+    #expect(Attach.route(readableFiles: 0, promises: 0, picture: false) == .nothing)
+}
+
+@Test func aFileInATemporaryPlaceIsCopiedNotAttachedByItsPath() {
+    #expect(Attach.passing("/var/folders/ab/xyz/T/TemporaryItems/NSIRD_screencaptureui_Qx1/Screenshot 2026-12-09 at 15.39.40.png"))
+    #expect(Attach.passing("/private/var/folders/ab/xyz/T/shot.png"))
+    #expect(Attach.passing("/custom/tmp/shot.png", temporary: "/custom/tmp"))
+    #expect(!Attach.passing("/Users/someone/Desktop/shot.png"))
+    #expect(!Attach.passing("/Users/someone/Library/CloudStorage/OneDrive-X/Desktop/shot.png"))
+}

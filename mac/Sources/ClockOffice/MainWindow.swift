@@ -49,7 +49,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
         // A minimised window is still open: bringing it back must not reset it or count it twice.
         if window?.isVisible != true && window?.isMiniaturized != true {
             surface.reset()
-            let host = NSHostingView(rootView: WindowRoot().environment(store).environment(surface))
+            let host = WindowHost(rootView: WindowRoot().environment(store).environment(surface).environment(\.windowTakesDrops, true))
+            let store = store, surface = surface
+            host.store = store
+            // The session on show: the one picked, or the one the window shows first.
+            host.target = { surface.detail.flatMap { store.session($0)?.id } ?? store.firstForWindow?.id }
             // Without this the content dictates the window's size, and the window jumped whenever a conversation
             // was longer or shorter.
             host.sizingOptions = []
@@ -74,6 +78,15 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// Covered, minimised or on another desktop: the dials stop turning until it is seen again.
     func windowDidChangeOcclusionState(_ notification: Notification) {
         surface.hidden = window?.occlusionState.contains(.visible) != true
+    }
+
+    /// The green button and a drag stay within the largest size (zoom and tiling filled the whole screen).
+    func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame: NSRect) -> NSRect {
+        let w = min(defaultFrame.width, Self.largest.width), h = min(defaultFrame.height, Self.largest.height)
+        return NSRect(x: defaultFrame.midX - w / 2, y: defaultFrame.midY - h / 2, width: w, height: h)
+    }
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        NSSize(width: min(frameSize.width, Self.largest.width), height: min(frameSize.height, Self.largest.height))
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -108,9 +121,7 @@ private struct WindowBody: View {
     }
 
     /// The one that has waited longest, or simply the first.
-    private var first: Session? {
-        store.asking.first ?? store.justSent.first ?? store.working.first ?? store.done.first
-    }
+    private var first: Session? { store.firstForWindow }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -211,7 +222,11 @@ private struct TalkHeight: PreferenceKey {
 }
 
 private struct ConversationPane: View {
-    static let column: CGFloat = 760
+    /// The reading column: as wide as the window allows up to this, with `gutter` on each side. At the window's
+    /// largest (1440, the list taking about 400) it fills the pane; it was 760 with 28 aside, and a wide window left
+    /// broad empty bands beside it (Mary's screenshot, 2026-12-09).
+    static let column: CGFloat = 920
+    static let gutter: CGFloat = 40
     let session: Session
     /// How tall the conversation is now: taller than its room means it scrolls.
     @State private var talk: CGFloat = 0
@@ -327,7 +342,7 @@ private struct ConversationPane: View {
     private func column<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         content()
             .frame(maxWidth: Self.column, alignment: .leading)
-            .padding(.horizontal, 28)
+            .padding(.horizontal, Self.gutter)
             .frame(maxWidth: .infinity)
     }
 }
@@ -350,5 +365,120 @@ private struct AwayFromEnd: ViewModifier {
                 g.contentSize.height - (g.contentOffset.y + g.containerSize.height) > 240
             } action: { _, now in if now != away { away = now } }
         } else { content }
+    }
+}
+
+/// The window takes a dropped file anywhere over it, the AppKit way. Each SwiftUI drop area is a view of its own
+/// inside the window's view (seen in the view tree, macOS 27.2: `_PlatformDraggingDestinationView`, one per `.onDrop`),
+/// and a drag goes to the innermost view under the pointer that asked for it: over those areas SwiftUI got the drag
+/// and this view never did, and where another view lay over an area (the scrolling conversation) the area got
+/// nothing. So inside the window SwiftUI's areas are left out (`\.windowTakesDrops`) and every drop comes here.
+/// The floating thumbnail of a fresh screenshot came to SwiftUI with a "+" and then with nothing to load (drop
+/// note, 2026-12-09); here it is read from the drag itself: a file, a file still to be written (a promise), or a
+/// bare picture. What each drag offers and which of the three was taken is written to drop-log.txt.
+final class WindowHost<Content: View>: NSHostingView<Content> {
+    var store: Store?
+    var target: () -> String? = { nil }
+    private let incoming = OperationQueue()
+    private var noted = -1
+
+    required init(rootView: Content) {
+        super.init(rootView: rootView)
+        registerForDraggedTypes([.fileURL, .png, .tiff] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    private func ready() -> String? {
+        guard let store, let id = target(), Attach.accepts(id, store: store) else { return nil }
+        return id
+    }
+    private func light(_ id: String?) { if store?.dropOver != id { store?.dropOver = id } }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Attach.keepFilesOutOfTextEditors()
+        let id = ready(); light(id)
+        if noted != sender.draggingSequenceNumber {
+            noted = sender.draggingSequenceNumber
+            Attach.note("window entered \(id == nil ? "(not taken: no session to attach to) " : "")" + Attach.offered(sender.draggingPasteboard))
+        }
+        return id == nil ? [] : .copy
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let id = ready(); light(id)
+        return id == nil ? [] : .copy
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { light(nil) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { light(nil) }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { ready() != nil }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        light(nil)
+        guard let store, let id = ready() else { Attach.note("window dropped: not taken, no session to attach to"); return false }
+        let board = sender.draggingPasteboard
+        let files = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let readable = files.filter { FileManager.default.isReadableFile(atPath: $0.path) }
+        let promises = (board.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver]) ?? []
+        let picture = Attach.picture(on: board)
+        let route = Attach.route(readableFiles: readable.count, promises: promises.count, picture: picture != nil)
+        Attach.note("window dropped \(Attach.offered(board)) · files \(files.count), readable \(readable.count), promises \(promises.count), picture \(picture?.count ?? 0) bytes · taken as \(route)")
+        for f in files where !readable.contains(f) { Attach.note("  cannot read \(f.path)") }
+        switch route {
+        case .files:
+            // By its own path and name; a file in a temporary place (the screenshot's thumbnail hands over one that
+            // is removed afterwards) is copied into the attachments folder first.
+            var paths: [String] = []
+            for f in readable {
+                if Attach.passing(f.path) {
+                    if let copy = Attach.keep(f) { paths.append(copy.path); Attach.note("  copied \(f.path)") }
+                    else { Attach.note("  could not copy \(f.path)") }
+                } else { paths.append(f.path) }
+            }
+            if paths.isEmpty, let picture { return save(picture, to: id, store: store) }
+            store.attach(id, paths: paths)
+            return !paths.isEmpty
+        case .promises:
+            // A file still to be written: received into the attachments folder.
+            let dir = Store.supportDirectory.appendingPathComponent("attachments")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for p in promises {
+                Attach.note("  promise of \(p.fileTypes.joined(separator: ",")) named \(p.fileNames.joined(separator: ","))")
+                p.receivePromisedFiles(atDestination: dir, options: [:], operationQueue: incoming) { url, error in
+                    if let error {
+                        Attach.note("  promise failed: \(error.localizedDescription)")
+                        // The picture itself, when the drag carried it too.
+                        if let picture { Task { @MainActor in _ = self.save(picture, to: id, store: store) } }
+                        return
+                    }
+                    Attach.note("  promise kept \(url.path)")
+                    Task { @MainActor in store.attach(id, paths: [url.path]) }
+                }
+            }
+            return true
+        case .picture:
+            return picture.map { save($0, to: id, store: store) } ?? false
+        case .nothing:
+            return false
+        }
+    }
+
+    /// A bare picture (from a browser, or a thumbnail without its file): saved as a PNG under a name of its own.
+    private func save(_ png: Data, to id: String, store: Store) -> Bool {
+        let dir = Store.supportDirectory.appendingPathComponent("attachments")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("Dropped-\(UUID().uuidString.prefix(8)).png")
+        guard (try? png.write(to: file)) != nil else { Attach.note("  could not write \(file.path)"); return false }
+        Attach.note("  picture saved \(file.path)")
+        store.attach(id, paths: [file.path])
+        return true
+    }
+}
+
+/// True inside the main window: a drop there is taken by the window's own view (`WindowHost`), and the SwiftUI drop
+/// areas, which would take it first, are left out.
+private struct WindowTakesDropsKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var windowTakesDrops: Bool {
+        get { self[WindowTakesDropsKey.self] }
+        set { self[WindowTakesDropsKey.self] = newValue }
     }
 }

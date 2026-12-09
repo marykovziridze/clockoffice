@@ -19,6 +19,10 @@ final class Store {
     /// the session's own record carries it, whatever the session's state does meanwhile (it went with the state, and the
     /// conversation lost the message for a moment and then grew again: the jump after sending a picture).
     private(set) var echo: [String: Echo] = [:]
+    /// The session a file is being dragged over in the window (lit while it is there).
+    var dropOver: String?
+    /// The session the window shows when the user has not picked one: the one that has waited longest, or the first.
+    var firstForWindow: Session? { asking.first ?? justSent.first ?? working.first ?? done.first }
     struct Echo: Equatable {
         let words: String; let pictures: [String]; let at: Date
         /// Sent while the session worked: the session records it only when it takes it in, up to minutes later.

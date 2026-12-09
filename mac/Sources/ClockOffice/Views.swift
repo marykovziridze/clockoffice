@@ -223,6 +223,7 @@ struct ReplyBox: View {
     @Environment(SurfaceModel.self) private var surface
     @FocusState private var focused: Bool
     @State private var targeted = false
+    @Environment(\.windowTakesDrops) private var windowTakesDrops
 
     private var draft: String { store.drafts[session.id] ?? "" }
     private var ready: Bool {
@@ -271,7 +272,7 @@ struct ReplyBox: View {
                     // grey whatever colour was asked for, 3.06:1 on the box in light mode (T-45).
                     .background(alignment: .topLeading) {
                         if draft.isEmpty {
-                            Text(targeted ? "Drop to attach" : placeholder).font(Theme.body).foregroundStyle(theme.subHover)
+                            Text(targeted || (windowTakesDrops && store.dropOver == session.id) ? "Drop to attach" : placeholder).font(Theme.body).foregroundStyle(theme.subHover)
                                 .lineLimit(1).allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
@@ -300,7 +301,7 @@ struct ReplyBox: View {
             .contentShape(RoundedRectangle(cornerRadius: 21, style: .circular))
             .onTapGesture { focused = true } // the whole box takes the click, not only the line of text
             .animation(Motion.quick, value: ready)
-            .onDrop(of: Attach.types, delegate: AttachDrop(id: session.id, store: store, over: $targeted))
+            .modifier(DropArea(id: session.id, over: $targeted))
             if let e = store.error(session) {
                 Text(e).font(Theme.small).foregroundStyle(theme.ink).fixedSize(horizontal: false, vertical: true)
             }
@@ -680,12 +681,87 @@ enum Attach {
                         Task { @MainActor in loadPicture(p, into: id, store: store) }
                     }
                 }
-            } else if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            } else if let kind = p.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) ?? false }) {
+                // A picture offered as a file to be written on drop (a promise) or as data: the file it is written
+                // to is copied in under its own name; data is saved as a PNG.
                 any = true
-                loadPicture(p, into: id, store: store)
+                _ = p.loadFileRepresentation(forTypeIdentifier: kind) { url, _ in
+                    if let url, let copy = keep(url) {
+                        Task { @MainActor in store.attach(id, paths: [copy.path]) }
+                    } else {
+                        Task { @MainActor in loadPicture(p, into: id, store: store) }
+                    }
+                }
             }
         }
         return any
+    }
+
+    /// The types a drop offered, by name only, appended to drop-log.txt beside the app's data: what the screenshot
+    /// thumbnail offers was not known (T-48). Nothing of the content is written, and nothing leaves the Mac.
+    nonisolated static func note(_ providers: [NSItemProvider], at step: String) {
+        note(step + " " + providers.map { $0.registeredTypeIdentifiers.joined(separator: ",") }.joined(separator: " | "))
+    }
+
+    /// Whether drops are noted: off unless asked for with `defaults write io.github.marykovziridze.clockoffice
+    /// dropLog -bool true` (a file paths' record has no business growing on every user's Mac).
+    nonisolated static var noting: Bool { UserDefaults.standard.bool(forKey: "dropLog") }
+
+    /// One line in drop-log.txt, with the time.
+    nonisolated static func note(_ words: String) {
+        guard noting else { return }
+        let line = ISO8601DateFormatter().string(from: Date()) + " " + words + "\n"
+        let file = Store.supportDirectory.appendingPathComponent("drop-log.txt")
+        if let h = try? FileHandle(forWritingTo: file) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? line.write(to: file, atomically: true, encoding: .utf8) }
+    }
+
+    /// What a drag carries, item by item, by type name only.
+    static func offered(_ board: NSPasteboard) -> String {
+        let items = (board.pasteboardItems ?? []).map { "[" + $0.types.map(\.rawValue).joined(separator: ", ") + "]" }
+        return "\(items.count) item\(items.count == 1 ? "" : "s") " + items.joined(separator: " ")
+    }
+
+    /// How a drop on the window is taken.
+    enum Route: Equatable { case files, promises, picture, nothing }
+
+    /// A file that can be read comes first, by its own path; then a file still to be written; then the picture the
+    /// drag carries. A file that is named but cannot be read (not written yet, or out of the app's reach) is passed
+    /// over, so the drop is not taken and then lost.
+    nonisolated static func route(readableFiles: Int, promises: Int, picture: Bool) -> Route {
+        if readableFiles > 0 { return .files }
+        if promises > 0 { return .promises }
+        return picture ? .picture : .nothing
+    }
+
+    /// A file in a temporary place, which whoever handed it over may remove after the drop (the screenshot's
+    /// thumbnail does): such a file is copied, not attached by its path.
+    nonisolated static func passing(_ path: String, temporary: String = NSTemporaryDirectory()) -> Bool {
+        let p = URL(fileURLWithPath: path).standardizedFileURL.path
+        let own = URL(fileURLWithPath: temporary).standardizedFileURL.path
+        return p.contains("/TemporaryItems/") || p.hasPrefix(own.hasSuffix("/") ? own : own + "/")
+            || ["/private/var/folders/", "/var/folders/", "/private/tmp/", "/tmp/"].contains { p.hasPrefix($0) }
+    }
+
+    /// The picture a drag carries as data, as a PNG.
+    static func picture(on board: NSPasteboard) -> Data? {
+        if let png = board.data(forType: .png), !png.isEmpty { return png }
+        guard board.availableType(from: [.tiff, .png]) != nil, let image = NSImage(pasteboard: board),
+              let tiff = image.tiffRepresentation else { return nil }
+        return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+    }
+
+    /// A copy of a file handed over for the length of a call (a promised file is removed afterwards), kept in the
+    /// attachments folder under its own name, made unique if that name is taken.
+    nonisolated static func keep(_ url: URL) -> URL? {
+        let dir = Store.supportDirectory.appendingPathComponent("attachments")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var target = dir.appendingPathComponent(url.lastPathComponent)
+        if FileManager.default.fileExists(atPath: target.path) {
+            let base = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
+            target = dir.appendingPathComponent("\(base)-\(UUID().uuidString.prefix(6))" + (ext.isEmpty ? "" : ".\(ext)"))
+        }
+        do { try FileManager.default.copyItem(at: url, to: target); return target } catch { return nil }
     }
 
     /// A picture without a file (dragged from a browser or a screenshot's thumbnail): saved, then attached.
@@ -717,6 +793,8 @@ struct AttachDrop: DropDelegate {
         info.hasItemsConforming(to: Attach.types) && MainActor.assumeIsolated { Attach.accepts(id, store: store) }
     }
     func dropEntered(info: DropInfo) {
+        // What a drag offers, by type name only, so a drop that is refused can be told from one that fails (T-48).
+        Attach.note(info.itemProviders(for: Attach.types + [.item]), at: "entered")
         Task { @MainActor in Attach.keepFilesOutOfTextEditors() }
         // Lit only where the drop will be taken.
         over = MainActor.assumeIsolated { Attach.accepts(id, store: store) }
@@ -726,8 +804,24 @@ struct AttachDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         over = false
         let files = info.itemProviders(for: [.fileURL])
-        let providers = files.isEmpty ? info.itemProviders(for: [.image]) : files
+        // The screenshot's floating thumbnail does not offer a file or picture data the way Finder does (T-48):
+        // anything else that is offered is tried as a picture, a promised file included.
+        let providers = files.isEmpty ? info.itemProviders(for: [.image, .item]) : files
+        Attach.note(providers, at: "dropped")
         return MainActor.assumeIsolated { Attach.load(providers, into: id, store: store) }
+    }
+}
+
+/// A SwiftUI drop area, where SwiftUI takes the drops (the dropdown). In the main window the window's own view takes
+/// them all, and an area here would take the drag away from it.
+struct DropArea: ViewModifier {
+    let id: String
+    @Binding var over: Bool
+    @Environment(Store.self) private var store
+    @Environment(\.windowTakesDrops) private var windowTakesDrops
+
+    func body(content: Content) -> some View {
+        if windowTakesDrops { content } else { content.onDrop(of: Attach.types, delegate: AttachDrop(id: id, store: store, over: $over)) }
     }
 }
 
@@ -742,14 +836,14 @@ struct DropsAttachments: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onDrop(of: Attach.types, delegate: AttachDrop(id: session.id, store: store, over: $over))
+            .modifier(DropArea(id: session.id, over: $over))
             .overlay {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(theme.accent, lineWidth: 2)
-                    .opacity(over && Attach.accepts(session.id, store: store) ? 1 : 0)
+                    .opacity((over || store.dropOver == session.id) && Attach.accepts(session.id, store: store) ? 1 : 0)
                     .allowsHitTesting(false)
             }
-            .animation(Motion.quick, value: over)
+            .animation(Motion.quick, value: over || store.dropOver == session.id)
     }
 }
 
