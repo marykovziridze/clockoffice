@@ -563,7 +563,8 @@ final class Store {
     ///   double-click must never answer that one too.
     /// - One-click answers go alone: files the user attached for a typed reply are not sent with them.
     /// `done` reports whether it went out, so a surface only moves on after a success.
-    func send(_ shown: Session, text: String, withAttachments: Bool = true, afterUndo: Bool = false, done: ((Bool) -> Void)? = nil) {
+    func send(_ shown: Session, text: String, withAttachments: Bool = true, afterUndo: Bool = false, shownAs: String? = nil,
+              done: ((Bool) -> Void)? = nil) {
         let now = Date()
         // Nothing is typed into a session being closed (a reply sent in those four seconds went out and the
         // session was ended mid-turn a second later).
@@ -602,6 +603,11 @@ final class Store {
             } else {
                 let hit = await bridge.reply(pid: shown.pid, text: message)
                 ok = hit.ok
+                // A one-click answer shows in the conversation as the user's message the moment it has gone out, by
+                // the words they clicked (it showed nothing until the record caught up).
+                if ok, !withAttachments, let shownAs {
+                    self.echo[shown.id] = Echo(words: shownAs, pictures: [], at: now)
+                }
                 if ok {
                     self.markSent(shown, message, words: text, files: files, typed: withAttachments)
                     self.log?.write("replied", session: shown, extra: ["waited_s": Int(Date().timeIntervalSince(shown.since)), "chars": message.count])
@@ -672,7 +678,8 @@ final class Store {
             if let p = chosen.first(where: Self.isPermission) { self.decide(asked, p, done: done); return }
             // The send reads the session again and compares it with the question as it stood at the first click:
             // an answer to a question that changed meanwhile is refused.
-            self.send(asked, text: chosen.map(\.send).joined(separator: " + "), withAttachments: false, afterUndo: true, done: done)
+            self.send(asked, text: chosen.map(\.send).joined(separator: " + "), withAttachments: false, afterUndo: true,
+                      shownAs: chosen.map(\.label).joined(separator: "\n"), done: done)
         }
         pendingWork[s.id] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.undoSeconds, execute: work)

@@ -17,6 +17,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
         super.init()
     }
 
+    /// The largest the window gets.
+    static let largest = NSSize(width: 1440, height: 1000)
+
     func show() {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 760),
@@ -27,11 +30,18 @@ final class MainWindow: NSObject, NSWindowDelegate {
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 760, height: 480)
-            // The green button is real full screen.
-            w.collectionBehavior = [.fullScreenPrimary]
+            // No full screen, and no larger than this: a conversation spread over a whole screen scrolled with a lag
+            // and left its column stranded in the middle (Mary, 2026-12-09). The green button zooms up to this size.
+            w.maxSize = Self.largest
+            w.collectionBehavior = [.fullScreenNone]
             // First time: a comfortable size in the middle of the screen. After that: exactly the size and place the user
-            // gave it. The window never resizes itself.
+            // gave it, held to the largest size (a frame saved from a full-screen or larger window). The window never
+            // resizes itself otherwise.
             if !w.setFrameUsingName("ClockOfficeWindow") { w.center() }
+            if w.frame.width > Self.largest.width || w.frame.height > Self.largest.height {
+                w.setContentSize(NSSize(width: min(w.frame.width, Self.largest.width), height: min(w.frame.height, Self.largest.height)))
+                w.center()
+            }
             w.setFrameAutosaveName("ClockOfficeWindow")
             w.delegate = self
             window = w
@@ -205,6 +215,11 @@ private struct ConversationPane: View {
     let session: Session
     /// How tall the conversation is now: taller than its room means it scrolls.
     @State private var talk: CGFloat = 0
+    /// Whether it is taller than its room. Kept apart from the height and written only when it flips: with the
+    /// messages built as they come into view the height changes while scrolling, and each change redrew the pane.
+    @State private var tall = false
+    /// Scrolled up from the newest words by more than a screenful's part (macOS 15+).
+    @State private var away = false
     /// Until when the view follows the conversation down as it grows: a few minutes after the user sent something.
     @State private var following = Date.distantPast
     private static let end = "conversation-end"
@@ -234,9 +249,14 @@ private struct ConversationPane: View {
                 ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     VStack(spacing: 0) {
-                        column { ConversationView(session: session, limit: 8, roomy: true, scrolls: talk + 44 > area.size.height) }
+                        column { ConversationView(session: session, limit: 8, roomy: true, scrolls: tall) }
                             .background(GeometryReader { g in Color.clear.preference(key: TalkHeight.self, value: g.size.height) })
-                            .onPreferenceChange(TalkHeight.self) { talk = $0 }
+                            .onPreferenceChange(TalkHeight.self) { h in
+                                let now = h + 44 > area.size.height
+                                if now != tall { tall = now }
+                                // Only macOS 14 follows the height itself (see below).
+                                if !BottomPinned.native { talk = h }
+                            }
                             .padding(.vertical, 22)
                         // The very end, below the padding: going there shows the newest words with their room under
                         // them. (Going to the message itself put it flush with the bottom edge, and the view then
@@ -251,6 +271,28 @@ private struct ConversationPane: View {
                 // The app's own way (scroll after the message had appeared) moved the earlier messages up a moment
                 // later, out of step.
                 .modifier(BottomPinned())
+                .modifier(AwayFromEnd(away: $away))
+                // Scrolled up a good way: a round arrow over the foot takes the user back to the newest words, as in
+                // common chat apps. Gone again once they are back there.
+                .overlay(alignment: .bottom) {
+                    if away {
+                        Button { toEnd(proxy) } label: {
+                            Image(systemName: "arrow.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.ink)
+                                .frame(width: 34, height: 34)
+                                .background(theme.panel, in: Circle())
+                                .overlay(Circle().strokeBorder(theme.hair, lineWidth: 1))
+                                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(PressStyle())
+                        .clickable()
+                        .help("Scroll to the newest messages")
+                        .accessibilityLabel("Scroll to the newest messages")
+                        .padding(.bottom, 14)
+                        .transition(Motion.reduced ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
+                    }
+                }
+                .animation(Motion.quick, value: away)
                 // macOS 14 has no such anchor: the old way, one glide after a send and following for a while.
                 .onChange(of: store.echo[session.id]?.at) { _, at in
                     guard let at, !BottomPinned.native else { return }
@@ -295,5 +337,18 @@ private struct BottomPinned: ViewModifier {
     static var native: Bool { if #available(macOS 15, *) { true } else { false } }
     func body(content: Content) -> some View {
         if #available(macOS 15, *) { content.defaultScrollAnchor(.bottom, for: .sizeChanges) } else { content }
+    }
+}
+
+/// Tells whether the conversation is scrolled up from its foot by more than 240 points; macOS 14 cannot tell, and
+/// the arrow back down never shows there.
+private struct AwayFromEnd: ViewModifier {
+    @Binding var away: Bool
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.onScrollGeometryChange(for: Bool.self) { g in
+                g.contentSize.height - (g.contentOffset.y + g.containerSize.height) > 240
+            } action: { _, now in if now != away { away = now } }
+        } else { content }
     }
 }

@@ -80,7 +80,6 @@ enum Renderer {
             window("window-\(tag)", all, dark, dir)
             window("window-working-\(tag)", all, dark, dir, detail: "c")
             if let linkTurns { window("window-links-\(tag)", all, dark, dir, detail: "c", turns: ["c": linkTurns]) }
-            window("window-fullscreen-\(tag)", all, dark, dir, wide: true)
             for family in [WidgetCard.Size.large, .medium] {
                 let size = family == .large ? CGSize(width: 345, height: 354) : CGSize(width: 345, height: 162)
                 shoot("widget-\(family == .large ? "large" : "medium")-\(tag)", dark, dir, size: size) {
@@ -198,12 +197,12 @@ enum Renderer {
         ]
     }
 
-    static func window(_ name: String, _ sessions: [Session], _ dark: Bool, _ dir: URL, detail: String? = nil, wide: Bool = false,
+    static func window(_ name: String, _ sessions: [Session], _ dark: Bool, _ dir: URL, detail: String? = nil,
                        stale: Set<String> = [], turns: [String: [Turn]]? = nil) {
         let store = Store(fixture: sessions, replyable: Set(sessions.map(\.id)), turns: turns ?? Fixtures.turns(), stale: stale)
         let surface = SurfaceModel(kind: .window)
         if let detail { surface.show(detail) }
-        shoot(name, dark, dir, size: wide ? CGSize(width: 1710, height: 1000) : CGSize(width: 1120, height: 760)) {
+        shoot(name, dark, dir, size: CGSize(width: 1120, height: 760)) {
             WindowRoot().environment(store).environment(surface)
         }
     }
