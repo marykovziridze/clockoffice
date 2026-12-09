@@ -15,6 +15,11 @@ final class Store {
     var attachments: [String: [String]] = [:]
     /// What the user just sent, shown until the session visibly moves on.
     private(set) var sent: [String: (text: String, stamp: String, at: Date)] = [:]
+    /// The message the user just sent, as it shows in the conversation: their words and their pictures. It stays until
+    /// the session's own record carries it, whatever the session's state does meanwhile (it went with the state, and the
+    /// conversation lost the message for a moment and then grew again: the jump after sending a picture).
+    private(set) var echo: [String: Echo] = [:]
+    struct Echo: Equatable { let words: String; let pictures: [String]; let files: Int; let at: Date }
     private(set) var errors: [String: String] = [:]
     /// The last few things said per session, loaded when its conversation is opened.
     private(set) var turns: [String: [Turn]] = [:]
@@ -127,6 +132,7 @@ final class Store {
         if let turn { turns[s.id, default: []].append(turn) }
         dropStalePending(sessions)
         sent[s.id] = nil
+        echo[s.id] = nil
         onCount?(asking.count)
     }
 
@@ -202,7 +208,7 @@ final class Store {
     private func decide(_ shown: Session, _ option: ReplyOption, done: ((Bool) -> Void)?) {
         let allow = option.send.hasPrefix(Self.allowMark)
         let id = String(option.send.dropFirst((allow ? Self.allowMark : Self.denyMark).count))
-        guard !fixture else { markSent(shown, option.label, words: option.label, files: 0, typed: false); done?(true); return }
+        guard !fixture else { markSent(shown, option.label, words: option.label, files: [], typed: false); done?(true); return }
         let sources = sources
         Task {
             // An answer typed in the terminal does not end the hook (Claude Code 2.1.326 leaves it running: verifier 1,
@@ -212,7 +218,7 @@ final class Store {
             let still = fresh?.state == .asking && fresh?.waitingFor == "permission prompt"
                 && Reply.stillCurrent(shown: shown, fresh: fresh)
             if still, self.server.permissions.decide(id, allow: allow) {
-                self.markSent(shown, option.label, words: option.label, files: 0, typed: false)
+                self.markSent(shown, option.label, words: option.label, files: [], typed: false)
                 self.log?.write("decided", session: shown, extra: ["waited_s": Int(Date().timeIntervalSince(shown.since)), "allow": allow])
                 done?(true)
             } else {
@@ -275,8 +281,19 @@ final class Store {
         if !tidiedPictures { tidiedPictures = true; work.async { PastedPictures.tidy() } }
         work.async { [weak self] in
             let list = source.conversation(for: s, limit: limit)
-            DispatchQueue.main.async { if self?.turns[s.id] != list { self?.turns[s.id] = list } }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if self.turns[s.id] != list { self.turns[s.id] = list }
+                if let e = self.echo[s.id], Self.landed(e, in: list) { self.echo[s.id] = nil }
+            }
         }
+    }
+
+    /// The message just sent is in the session's record: a message of the user's written after it went out.
+    /// (A two-second margin: the record's clock and this one are the same Mac's, but the record notes the moment
+    /// the session took it in.)
+    static func landed(_ e: Echo, in list: [Turn]) -> Bool {
+        list.contains { $0.who == .you && ($0.at ?? .distantPast) >= e.at.addingTimeInterval(-2) }
     }
 
     // MARK: Refresh
@@ -412,6 +429,7 @@ final class Store {
         // A reply has landed once the session moved on from the state the user answered. One that got no reaction in
         // 90 seconds says so: it used to turn back into the question without a word.
         let before = sent
+        if echo.values.contains(where: { now.timeIntervalSince($0.at) >= 90 }) { echo = echo.filter { now.timeIntervalSince($0.value.at) < 90 } }
         sent = sent.filter { id, v in visible.contains { $0.id == id && $0.stamp == v.stamp } && now.timeIntervalSince(v.at) < 90 }
         for (id, v) in before where sent[id] == nil {
             if let s = visible.first(where: { $0.id == id }), s.stamp == v.stamp {
@@ -539,13 +557,15 @@ final class Store {
         let message = Reply.compose(text: text, files: files)
         guard !message.isEmpty else { done?(false); return }
         lastSend = now
-        guard !fixture else { markSent(shown, message, words: text, files: files.count, typed: withAttachments); done?(true); return }
+        guard !fixture else { markSent(shown, message, words: text, files: files, typed: withAttachments); done?(true); return }
         if let problem = Reply.problem(message) {
             fail(shown, "Not sent: " + problem)
             done?(false)
             return
         }
         sending.insert(shown.id)
+        // The pictures are made small while the reply travels: the bubble then shows them at once, in their own shape.
+        Pictures.warm(Attach.pictures(files))
         let bridge = bridge, sources = sources
         Task {
             // Read the session again at the moment of sending.
@@ -559,7 +579,7 @@ final class Store {
                 let hit = await bridge.reply(pid: shown.pid, text: message)
                 ok = hit.ok
                 if ok {
-                    self.markSent(shown, message, words: text, files: files.count, typed: withAttachments)
+                    self.markSent(shown, message, words: text, files: files, typed: withAttachments)
                     self.log?.write("replied", session: shown, extra: ["waited_s": Int(Date().timeIntervalSince(shown.since)), "chars": message.count])
                 } else {
                     self.fail(shown, hit.status == 400 ? "Not sent: that text can't be typed into a session."
@@ -768,11 +788,16 @@ final class Store {
         if errors[id] != nil { errors[id] = nil; errorMeta[id] = nil }
     }
 
-    private func markSent(_ s: Session, _ message: String, words typed: String, files n: Int, typed fromBox: Bool) {
+    private func markSent(_ s: Session, _ message: String, words typed: String, files: [String], typed fromBox: Bool) {
         // The user reads back their own words; attached files show as a count, not as paths.
+        let n = files.count
         let words = Reply.clean(typed)
         let shown = n == 0 ? message : (words.isEmpty ? "" : words + " + ") + "\(n) file\(n == 1 ? "" : "s")"
-        sent[s.id] = (shown, s.stamp, Date())
+        let now = Date()
+        sent[s.id] = (shown, s.stamp, now)
+        // The pictures among the files show as pictures, in the user's bubble; the rest as a count.
+        let pictures = Attach.pictures(files)
+        echo[s.id] = Echo(words: n == 0 ? message : words, pictures: pictures, files: files.count - pictures.count, at: now)
         if fromBox { drafts[s.id] = ""; attachments[s.id] = [] }
         clearError(s.id)
         onCount?(asking.count)

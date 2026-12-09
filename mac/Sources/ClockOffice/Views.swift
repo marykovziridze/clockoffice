@@ -595,6 +595,11 @@ struct UsageLines: View {
 enum Attach {
     static let types: [UTType] = [.fileURL, .image]
 
+    /// The attached files that are pictures, by their extension.
+    static func pictures(_ files: [String]) -> [String] {
+        files.filter { Linker.pictureTypes.contains(($0 as NSString).pathExtension.lowercased()) }
+    }
+
     /// The text editor macOS puts in a message box takes a dropped file itself and types its path into the text, so
     /// the drop never reached the app (reproduced in the rig, 2026-11-17, T-32). Files, links and pictures are taken
     /// off the editor's list; text it still takes.
@@ -1295,6 +1300,7 @@ enum Pictures {
     private final class Kept { let paths: [String]; let at = Date(); init(_ p: [String]) { paths = p } }
     nonisolated(unsafe) private static let named = NSCache<NSString, Kept>()
     nonisolated(unsafe) private static let small = NSCache<NSString, NSImage>()
+    nonisolated(unsafe) private static let sizes = NSCache<NSString, NSValue>()
     private static let standIn = try! NSRegularExpression(pattern: #"\[(?:screenshot|image|Image #\d+)\]\s*"#)
 
     /// The ones whose file is still on this Mac (a screenshot's temporary file goes after a while).
@@ -1336,6 +1342,30 @@ enum Pictures {
         let made = NSImage(cgImage: cg, size: NSSize(width: cg.width / 2, height: cg.height / 2))
         small.setObject(made, forKey: key)
         return made
+    }
+
+    /// A picture's shape, from its file's header only (no pixels are read), kept. The frame shown while the picture
+    /// is being made small has this shape, so nothing moves when the picture arrives (it was a fixed 3:2 box).
+    static func shape(_ path: String) -> CGSize? {
+        let key = path as NSString
+        if let hit = sizes.object(forKey: key) { return hit.sizeValue }
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+              let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              var w = (p[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              var h = (p[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, w > 0, h > 0 else { return nil }
+        // Turned pictures (a phone photo) are shown upright: their shape turns with them.
+        if let o = (p[kCGImagePropertyOrientation] as? NSNumber)?.intValue, (5...8).contains(o) { swap(&w, &h) }
+        let size = CGSize(width: w, height: h)
+        sizes.setObject(NSValue(size: size), forKey: key)
+        return size
+    }
+
+    /// Makes the small versions a conversation shows (both text sizes) ahead of time, off the main thread.
+    @MainActor static func warm(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        Task { @MainActor in
+            for p in paths { for longest in [720, 440] { _ = await small(p, longest: longest) } }
+        }
     }
 
     /// Still drawings cannot wait for a picture to be made small: there it is made beforehand (`prime`).
@@ -1470,7 +1500,11 @@ private struct Picture: View {
                     Image(nsImage: image).resizable()
                         .frame(width: image.size.width * scale, height: image.size.height * scale)
                 } else {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.bubble).frame(width: height * 1.5, height: height)
+                    // The picture's own shape while it is being made small, so it does not jump when it arrives.
+                    let shape = Pictures.shape(path) ?? CGSize(width: height * 1.5, height: height)
+                    let scale = min(width / max(shape.width / 2, 1), height / max(shape.height / 2, 1), 1)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.bubble)
+                        .frame(width: shape.width / 2 * scale, height: shape.height / 2 * scale)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1702,14 +1736,24 @@ struct ConversationView: View {
                 .id(key(turn.id))
             }
             // What the user just sent, at once and in their own bubble, until the session's record carries it: without it
-            // the message box vanished and their words were nowhere.
-            if let sent = store.sentText(session), !sent.isEmpty {
+            // the message box vanished and their words were nowhere. It looks as the recorded message will (pictures
+            // above the words, laid out the same), so the hand-over from one to the other does not move anything.
+            if let e = store.echo[session.id], !Store.landed(e, in: all) {
+                let pictures = Pictures.there(e.pictures)
+                let more = e.files + (e.pictures.count - pictures.count)
+                let words = more == 0 ? e.words : (e.words.isEmpty ? "" : e.words + " + ") + "\(more) file\(more == 1 ? "" : "s")"
                 HStack(alignment: .top, spacing: 0) {
                     Spacer(minLength: roomy ? 200 : 64)
-                    Prose(paragraphs: Prose.split(sent), roomy: roomy, color: theme.ink, hug: true)
-                        .padding(.horizontal, roomy ? 16 : 12).padding(.vertical, roomy ? 10 : 7)
-                        .background(theme.bubble, in: RoundedRectangle(cornerRadius: roomy ? 20 : 16, style: .continuous))
+                    VStack(alignment: .trailing, spacing: 6) {
+                        if !pictures.isEmpty { PictureRow(paths: pictures, session: session, roomy: roomy) }
+                        if !words.isEmpty {
+                            Prose(paragraphs: Prose.split(words), roomy: roomy, color: theme.ink, hug: true)
+                                .padding(.horizontal, roomy ? 16 : 12).padding(.vertical, roomy ? 10 : 7)
+                                .background(theme.bubble, in: RoundedRectangle(cornerRadius: roomy ? 20 : 16, style: .continuous))
+                        }
+                    }
                 }
+                .accessibilityElement(children: .contain)
                 .accessibilityLabel("You sent")
             }
         }

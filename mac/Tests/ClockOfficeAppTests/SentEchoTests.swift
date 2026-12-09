@@ -1,0 +1,39 @@
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+import Testing
+import ClockOfficeCore
+@testable import ClockOffice
+
+/// A message with a picture is shown at once, as it will look, and stays until the session's record carries it:
+/// the conversation no longer loses it for a moment and then grows again.
+
+private let sentAt = Date(timeIntervalSince1970: 1_800_000_000)
+private let echo = Store.Echo(words: "look", pictures: ["/tmp/a.png"], files: 0, at: sentAt)
+
+@MainActor @Test func echoStaysUntilTheRecordHasAMessageOfTheUsersFromAfterItWasSent() {
+    let older = Turn(id: "1", who: .you, text: "earlier", at: sentAt.addingTimeInterval(-60))
+    let claude = Turn(id: "2", who: .assistant, text: "ok", at: sentAt.addingTimeInterval(5))
+    #expect(!Store.landed(echo, in: []))
+    #expect(!Store.landed(echo, in: [older, claude]))
+    let mine = Turn(id: "3", who: .you, text: "look", at: sentAt.addingTimeInterval(1))
+    #expect(Store.landed(echo, in: [older, mine]))
+}
+
+@MainActor @Test func onlyPictureFilesShowAsPictures() {
+    #expect(Attach.pictures(["/x/Shot.PNG", "/x/notes.pdf", "/x/photo.jpeg", "/x/png"]) == ["/x/Shot.PNG", "/x/photo.jpeg"])
+}
+
+@MainActor @Test func aPicturesShapeComesFromItsFileAlone() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("echo-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("tall.png")
+    let ctx = CGContext(data: nil, width: 30, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+    #expect(CGImageDestinationFinalize(dest))
+    #expect(Pictures.shape(url.path) == CGSize(width: 30, height: 80))
+    #expect(Pictures.shape(dir.appendingPathComponent("gone.png").path) == nil)
+}
