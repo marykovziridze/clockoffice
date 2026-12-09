@@ -1620,10 +1620,37 @@ struct ConversationView: View {
     @State private var opened: Set<String> = []
     /// Messages that have just been brought in above and are still fading in.
     @State private var fresh: Set<String> = []
+    /// The session whose conversation is on screen and has loaded: from then on a new message comes in on a short
+    /// rise and fade, as in common chat apps (it appeared in one frame). The first load of a conversation does not.
+    @State private var settled: String?
+    private func arm(_ empty: Bool) {
+        guard !empty else { settled = nil; return }
+        let id = session.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if session.id == id, !(store.turns[id] ?? []).isEmpty { settled = id } }
+    }
+    /// The first message on screen: it stays the first when newer ones come in below (they pushed it out, and the
+    /// top of the conversation changed on every send). "Show earlier messages" still brings older ones in above.
+    @State private var top: String?
+
+    private func shown(_ all: [Turn]) -> [Turn] {
+        let base = Array(all.suffix(limit + extra))
+        guard let top, let i = all.firstIndex(where: { $0.id == top }), all.count - i > base.count else { return base }
+        return Array(all[i...])
+    }
+
+    /// Claude is working on this session, or the user has just sent it something.
+    private var thinking: Bool { session.state == .working || store.echo[session.id] != nil }
+
+    /// A new message: up a few points and in, on the app's ease-out.
+    private static var arrive: AnyTransition {
+        Motion.reduced ? .opacity : .offset(y: 10).combined(with: .opacity)
+    }
     /// The user asked for earlier messages and they are still being read: the message that was first on screen then.
     @State private var waitingAbove: String?
 
     private func key(_ turn: String) -> String { "turn-\(session.id)-\(turn)" }
+    /// Where the message just sent shows, for a surface that brings it into view.
+    static func sentKey(_ s: Session) -> String { "sent-\(s.id)" }
 
     /// "Show earlier messages": the eight messages before the ones on screen come in directly above them, in one
     /// step, and the user ends up looking at the nearest of them with what they were reading just below. (They came in two
@@ -1632,6 +1659,8 @@ struct ConversationView: View {
     ///   is on screen slides down and the earlier messages fade in above: the dropdown grows on the same curve.
     /// - Where the view scrolls, what the user was reading keeps its place and the view glides up to the nearest ones.
     private func earlier(_ all: [Turn], proxy: ScrollViewProxy) {
+        // Count from what is on screen, which may be more than the last `limit + extra` (see `top`).
+        extra = max(extra, shown(all).count - limit)
         let shown = all.suffix(limit + extra)
         guard let first = shown.first?.id else { return }
         if all.count > shown.count { reveal(all, above: first, proxy: proxy) } else { waitingAbove = first }
@@ -1677,7 +1706,7 @@ struct ConversationView: View {
 
     @ViewBuilder private func content(_ proxy: ScrollViewProxy) -> some View {
         let all = store.turns[session.id] ?? []
-        let turns = Array(all.suffix(limit + extra))
+        let turns = shown(all)
         // Measured against ChatGPT's conversation view on 2026-11-16 (16 px text on a 26 px line, about 17 px
         // between paragraphs, a 22 px-round bubble with 16 by 12 padding, at most 70% of the column wide, a clear
         // gap between speakers), scaled to this app's two text sizes.
@@ -1727,6 +1756,9 @@ struct ConversationView: View {
                 }
                 }
                 .opacity(fresh.contains(turn.id) ? 0 : 1)
+                // Claude's new words rise in. The user's own recorded message takes the place of the bubble shown
+                // when it was sent, so it comes without motion (a second entrance read as a jump).
+                .transition(turn.who == .you ? .identity : Self.arrive)
                 // The whole message, however much of it shows here (the dropdown shows a message's closing part).
                 // A layer over the message takes the right-click (a SwiftUI context menu lost it to the selectable
                 // text, which showed its own text menu: verifier, T-35); every other click goes through to the text.
@@ -1751,9 +1783,23 @@ struct ConversationView: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("You sent")
+                .id(Self.sentKey(session))
+                // In on a rise when sent; gone without motion when the recorded message takes its place.
+                .transition(.asymmetric(insertion: Self.arrive, removal: .identity))
+            }
+            // Claude is at work: three soft dots where its words will come, as in common chat apps, instead of the
+            // words appearing out of nothing. Its words rise in above them; the dots go when it has finished.
+            if thinking {
+                Thinking().id("thinking-\(session.id)").transition(Self.arrive)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(settled == session.id && !Motion.reduced ? Motion.push.speed(0.85) : nil,
+                   value: turns.map(\.id) + (store.echo[session.id] == nil ? [] : [Self.sentKey(session)]) + (thinking ? ["thinking"] : []))
+        // Armed a moment after a conversation has loaded (also when another session's comes into the same place).
+        .onChange(of: turns.isEmpty, initial: true) { _, empty in arm(empty) }
+        .onChange(of: session.id) { _, _ in settled = nil; top = nil; arm(turns.isEmpty) }
+        .onChange(of: turns.first?.id, initial: true) { _, id in top = id }
         .environment(\.linkFolder, session.cwd)
         .environment(\.openURL, OpenURLAction { url in store.openLink(url, from: session); return .handled })
         .task(id: session.revision) { store.loadTurns(session) }
@@ -2164,5 +2210,35 @@ private struct PanelBody: View {
             LinearGradient(colors: [Color.white.opacity(scheme == .dark ? 0.10 : 0.9), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.12)),
             lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// Three dots that brighten in turn: Claude is working. Still, as words, with "reduce motion" on.
+private struct Thinking: View {
+    @Environment(\.theme) private var theme
+    var body: some View {
+        Group {
+            if Motion.reduced {
+                Text("Working…").font(Theme.small).foregroundStyle(theme.sub)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+                    let t = ctx.date.timeIntervalSinceReferenceDate
+                    HStack(spacing: 5) {
+                        ForEach(0..<3, id: \.self) { i in
+                            // One soft wave across the three, 1.2 seconds round.
+                            let phase = (t / 1.2 - Double(i) * 0.18).truncatingRemainder(dividingBy: 1)
+                            let lift = max(0, sin(phase * 2 * .pi))
+                            Circle().fill(theme.sub).frame(width: 7, height: 7)
+                                .opacity(0.35 + 0.65 * lift)
+                                .offset(y: -2 * lift)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(height: 18, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement()
+        .accessibilityLabel("Claude is working")
     }
 }

@@ -288,7 +288,10 @@ final class Store {
             let list = source.conversation(for: s, limit: limit)
             DispatchQueue.main.async {
                 guard let self else { return }
-                if self.turns[s.id] != list { self.turns[s.id] = list }
+                // Messages read before stay when newer ones come: the record is read from its end, so each new message
+                // pushed the oldest one out, and the top of the conversation changed on every send.
+                let merged = Self.keeping(self.turns[s.id] ?? [], list)
+                if self.turns[s.id] != merged { self.turns[s.id] = merged }
                 if let e = self.echo[s.id], Self.landed(e, in: list) { self.echo[s.id] = nil }
             }
         }
@@ -304,6 +307,12 @@ final class Store {
             guard at >= e.at.addingTimeInterval(-5) else { return false }
             return t.text == e.words || (!e.pictures.isEmpty && t.pictures == e.pictures)
         }
+    }
+
+    /// The messages read now, with the ones read before them kept in front (matched on the first message read now).
+    static func keeping(_ old: [Turn], _ list: [Turn]) -> [Turn] {
+        guard let first = list.first, let i = old.firstIndex(where: { $0.id == first.id }), i > 0 else { return list }
+        return Array(old[..<i]) + list
     }
 
     // MARK: Refresh
@@ -576,6 +585,11 @@ final class Store {
         sending.insert(shown.id)
         // The pictures are made small while the reply travels: the bubble then shows them at once, in their own shape.
         Pictures.warm(Attach.pictures(files))
+        // A typed message leaves the box and shows in the conversation the moment Return is pressed, as in common
+        // chat apps. It used to wait for the editor's answer (a fifth of a second and more): the box meanwhile showed
+        // the text selected, then it went, then the bubble came. On a failure the words and files come back.
+        let draft = drafts[shown.id], attached = attachments[shown.id]
+        if withAttachments { showSent(shown, message: message, words: text, files: files, at: now) }
         let bridge = bridge, sources = sources
         Task {
             // Read the session again at the moment of sending.
@@ -595,6 +609,12 @@ final class Store {
                     self.fail(shown, hit.status == 400 ? "Not sent: that text can't be typed into a session."
                                                        : "Not sent: couldn't reach its terminal. Open its window instead.")
                 }
+            }
+            if !ok && withAttachments {
+                self.echo[shown.id] = nil
+                // Back in the box, unless the user has started typing something else meanwhile.
+                if (self.drafts[shown.id] ?? "").isEmpty { self.drafts[shown.id] = draft }
+                if (self.attachments[shown.id] ?? []).isEmpty { self.attachments[shown.id] = attached }
             }
             self.sending.remove(shown.id)
             done?(ok)
@@ -805,16 +825,20 @@ final class Store {
         let shown = n == 0 ? message : (words.isEmpty ? "" : words + " + ") + "\(n) file\(n == 1 ? "" : "s")"
         let now = Date()
         sent[s.id] = (shown, s.stamp, now)
-        // A typed message shows in the conversation at once, its pictures as pictures. A one-click answer or an Allow
-        // is not a message of the user's in the session's record, so it would never be replaced: it gets none.
-        if fromBox {
-            let shown = Reply.shown(words: n == 0 ? message : words, files: files)
-            // Masked as the record's copy will be, so the one replaces the other without a change.
-            echo[s.id] = Echo(words: Redactor.redact(shown.words), pictures: shown.pictures, at: now, queued: s.state == .working)
-        }
-        if fromBox { drafts[s.id] = ""; attachments[s.id] = [] }
+        // A typed message shows in the conversation at once (`showSent`, when Return is pressed). A one-click answer or
+        // an Allow is not a message of the user's in the session's record, so it would never be replaced: it gets none.
+        if fromBox, echo[s.id] == nil { showSent(s, message: message, words: typed, files: files, at: now) }
         clearError(s.id)
         onCount?(asking.count)
+    }
+
+    /// The typed message leaves the box and shows in the conversation, its pictures as pictures.
+    private func showSent(_ s: Session, message: String, words typed: String, files: [String], at: Date) {
+        let words = Reply.clean(typed)
+        let shown = Reply.shown(words: files.isEmpty ? message : words, files: files)
+        // Masked as the record's copy will be, so the one replaces the other without a change.
+        echo[s.id] = Echo(words: Redactor.redact(shown.words), pictures: shown.pictures, at: at, queued: s.state == .working)
+        drafts[s.id] = ""; attachments[s.id] = []
     }
 
     func attach(_ id: String, paths: [String]) {

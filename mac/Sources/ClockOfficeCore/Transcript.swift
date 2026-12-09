@@ -243,7 +243,11 @@ public extension Transcript {
                 guard !text.isEmpty else { continue }
                 let turn = Turn(id: id, who: .assistant, text: Redactor.redact(text), at: at)
                 // Within one turn only the latest words stand; earlier status lines are replaced.
-                if turns.last?.who == .assistant { turns[turns.count - 1] = turn } else { turns.append(turn) }
+                // The turn keeps the id of its first words, so a view knows it as the same message while it grows
+                // (with the newest line's id it came in anew on every status line).
+                if let last = turns.last, last.who == .assistant {
+                    turns[turns.count - 1] = Turn(id: last.id, who: .assistant, text: turn.text, at: turn.at)
+                } else { turns.append(turn) }
             }
         }
         return turns

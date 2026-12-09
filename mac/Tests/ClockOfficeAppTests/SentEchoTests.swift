@@ -49,3 +49,25 @@ private let echo = Store.Echo(words: "look", pictures: ["/tmp/a.png"], at: sentA
     #expect(Store.Echo(words: "a", pictures: [], at: sentAt).keep == 90)
     #expect(Store.Echo(words: "a", pictures: [], at: sentAt, queued: true).keep > 120, "real records came up to 117 s later")
 }
+
+@MainActor @Test func messagesReadBeforeStayWhenNewerOnesCome() {
+    func t(_ id: String) -> Turn { Turn(id: id, who: .you, text: id) }
+    let before = ["a", "b", "c", "d"].map(t)
+    let now = ["b", "c", "d", "e"].map(t)   // the record read from its end: "a" fell out, "e" is new
+    #expect(Store.keeping(before, now).map(\.id) == ["a", "b", "c", "d", "e"])
+    #expect(Store.keeping([], now).map(\.id) == ["b", "c", "d", "e"])
+    #expect(Store.keeping(["x", "y"].map(t), now).map(\.id) == ["b", "c", "d", "e"], "nothing in common: the new reading")
+}
+
+@Test func claudesTurnKeepsItsFirstIdAsItGrows() throws {
+    let f = FileManager.default.temporaryDirectory.appendingPathComponent("turn-\(UUID().uuidString).jsonl")
+    defer { try? FileManager.default.removeItem(at: f) }
+    func said(_ id: String, _ text: String) -> String {
+        String(data: try! JSONSerialization.data(withJSONObject: ["type": "assistant", "uuid": id,
+            "message": ["role": "assistant", "content": [["type": "text", "text": text]]]]), encoding: .utf8)!
+    }
+    try [said("first", "Looking."), said("second", "Done.")].joined(separator: "\n").write(to: f, atomically: true, encoding: .utf8)
+    let turns = Transcript.recent(file: f.path, limit: 4)
+    #expect(turns.map(\.id) == ["first"])
+    #expect(turns.map(\.text) == ["Done."])
+}
