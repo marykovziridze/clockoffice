@@ -15,6 +15,7 @@
 # identity of its own (a name on disk, an ID, a link scheme, a port), so it can sit beside the standard app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+mkdir -p build
 SIGN="${CLOCKOFFICE_SIGN:-}"
 if [ -z "$SIGN" ] && [ -s "$HOME/.config/clockoffice/sign" ]; then SIGN="$(head -n 1 "$HOME/.config/clockoffice/sign")"; fi
 # A named certificate that is not a valid one (revoked, expired, removed) is not used: codesign would otherwise stop
@@ -80,7 +81,25 @@ SCHEME="clockoffice${SUFFIX:+-$SUFFIX}"
 APP="build/$APPFILE.app"
 APPEX="$APP/Contents/PlugIns/ClockOfficeWidget.appex"
 
-swift build -c release 2>&1 | tail -3
+# The command-line tools of 1 Dec 2026 (macOS SDK 27.2) build SwiftUI's @State as a macro whose plugin they do not
+# ship, so the app no longer builds against that SDK without Xcode. When the build fails, it is tried once more against
+# the newest older SDK the tools still carry. CLOCKOFFICE_SDK="<path to an .sdk>" picks one outright.
+if [ -n "${CLOCKOFFICE_SDK:-}" ]; then export SDKROOT="$CLOCKOFFICE_SDK"; fi
+if ! swift build -c release >build/swift-build.log 2>&1; then
+  OLDER=""
+  if [ -z "${CLOCKOFFICE_SDK:-}" ]; then
+    NOW="$(xcrun --show-sdk-path 2>/dev/null || true)"; NOW="$(cd "$NOW" 2>/dev/null && pwd -P || echo "$NOW")"
+    for sdk in $(ls -d "$(xcode-select -p)"/SDKs/MacOSX[0-9]*.*.sdk 2>/dev/null | sort -t X -k 3 -V -r); do
+      [ "$(cd "$sdk" && pwd -P)" = "$NOW" ] && continue
+      OLDER="$sdk"; break
+    done
+  fi
+  if [ -z "$OLDER" ]; then tail -20 build/swift-build.log >&2; echo "the build failed (whole log: mac/build/swift-build.log)" >&2; exit 1; fi
+  echo "note: the build failed against the default macOS SDK; building against $(basename "$OLDER") instead." >&2
+  export SDKROOT="$OLDER"
+  swift build -c release >build/swift-build.log 2>&1 || { tail -20 build/swift-build.log >&2; echo "the build failed (whole log: mac/build/swift-build.log)" >&2; exit 1; }
+fi
+tail -1 build/swift-build.log
 BIN="$(swift build -c release --show-bin-path)"
 
 rm -rf "$APP"
