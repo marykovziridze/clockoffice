@@ -55,3 +55,19 @@ private let shot = "/Users/me/Library/Application Support/ClockOffice/attachment
     #expect(turns[1].who == .you)
     #expect(turns[1].at != nil)
 }
+
+@Test func anAnswerGivenInAQuestionDialogShowsAsTheUsersMessage() throws {
+    let f = tempDir().appendingPathComponent("t.jsonl")
+    try [
+        assistantText("Which one?"),
+        line(["type": "user", "timestamp": "2026-12-09T15:00:00.000Z", "uuid": "a1",
+              "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "x", "content": "The user answered: …"]]],
+              "toolUseResult": ["questions": [["question": "Colour?"], ["question": "Tone?"]],
+                                "answers": ["Tone?": "playful", "Colour?": "light"]]]),
+        line(["type": "user", "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "y", "content": "ok"]]]]),
+    ].joined(separator: "\n").write(to: f, atomically: true, encoding: .utf8)
+    let turns = Transcript.recent(file: f.path, limit: 4)
+    try #require(turns.count == 2)
+    #expect(turns[1].who == .you)
+    #expect(turns[1].text == "light\nplayful", "in the order the questions were asked; other tool results stay hidden")
+}

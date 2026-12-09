@@ -1638,6 +1638,14 @@ struct ConversationView: View {
         return Array(all[i...])
     }
 
+    /// The window builds only the messages in view (a lazy stack): with every message built, each scroll step
+    /// laid out and hit-tested the whole conversation, and selectable text made that heavy (measured 2026-12-09:
+    /// 4.3 ms per step at 120 messages, 17 ms at 400; lazy 1.3 and 2.2). The dropdown shows a few and stays as it was.
+    @ViewBuilder private func stack<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        if roomy { LazyVStack(alignment: .leading, spacing: 30, content: content) }
+        else { VStack(alignment: .leading, spacing: 20, content: content) }
+    }
+
     /// Claude is working on this session, or the user has just sent it something.
     private var thinking: Bool { session.state == .working || store.echo[session.id] != nil }
 
@@ -1710,7 +1718,7 @@ struct ConversationView: View {
         // Measured against ChatGPT's conversation view on 2026-11-16 (16 px text on a 26 px line, about 17 px
         // between paragraphs, a 22 px-round bubble with 16 by 12 padding, at most 70% of the column wide, a clear
         // gap between speakers), scaled to this app's two text sizes.
-        VStack(alignment: .leading, spacing: roomy ? 30 : 20) {
+        stack {
             if turns.isEmpty {
                 Text(session.inShort ?? "Nothing said yet.").font(Theme.small).foregroundStyle(theme.sub)
             }

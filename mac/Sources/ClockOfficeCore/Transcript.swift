@@ -208,7 +208,14 @@ public extension Transcript {
             if type == "user" {
                 var text: String?
                 var pictures: [String] = []
-                if let s = content as? String { text = s }
+                // An answer the user gave in one of Claude Code's question dialogs is stored as the tool's result; its
+                // answers are the user's words (they did not show, and an answer clicked in this app vanished).
+                if let r = o["toolUseResult"] as? [String: Any], let answers = r["answers"] as? [String: Any], !answers.isEmpty {
+                    let asked = ((r["questions"] as? [[String: Any]]) ?? []).compactMap { $0["question"] as? String }
+                    let order = asked.filter { answers[$0] != nil } + answers.keys.filter { !asked.contains($0) }.sorted()
+                    text = order.compactMap { answers[$0].map { "\($0)" } }.joined(separator: "\n")
+                }
+                else if let s = content as? String { text = s }
                 else if let blocks = content as? [[String: Any]], !blocks.contains(where: { $0["type"] as? String == "tool_result" }) {
                     // The user's words only: an attached picture is already named in them by its path.
                     let parts = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
