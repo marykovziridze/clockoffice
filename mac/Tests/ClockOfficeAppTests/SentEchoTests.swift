@@ -5,19 +5,26 @@ import Testing
 import ClockOfficeCore
 @testable import ClockOffice
 
-/// A message with a picture is shown at once, as it will look, and stays until the session's record carries it:
-/// the conversation no longer loses it for a moment and then grows again.
+/// T-52: a message with a picture is shown at once, as it will look, and stays until the session's record carries
+/// it: the conversation no longer loses it for a moment and then grows again.
 
 private let sentAt = Date(timeIntervalSince1970: 1_800_000_000)
-private let echo = Store.Echo(words: "look", pictures: ["/tmp/a.png"], files: 0, at: sentAt)
+private let echo = Store.Echo(words: "look", pictures: ["/tmp/a.png"], at: sentAt)
 
-@MainActor @Test func echoStaysUntilTheRecordHasAMessageOfTheUsersFromAfterItWasSent() {
+@MainActor @Test func echoStaysUntilTheRecordHasTheMessage() {
     let older = Turn(id: "1", who: .you, text: "earlier", at: sentAt.addingTimeInterval(-60))
     let claude = Turn(id: "2", who: .assistant, text: "ok", at: sentAt.addingTimeInterval(5))
     #expect(!Store.landed(echo, in: []))
     #expect(!Store.landed(echo, in: [older, claude]))
-    let mine = Turn(id: "3", who: .you, text: "look", at: sentAt.addingTimeInterval(1))
-    #expect(Store.landed(echo, in: [older, mine]))
+    #expect(Store.landed(echo, in: [older, Turn(id: "3", who: .you, text: "anything", at: sentAt.addingTimeInterval(1))]))
+}
+
+@MainActor @Test func aMessageOfTheUsersFromJustBeforeCountsOnlyWhenItIsThisOne() {
+    let justBefore = sentAt.addingTimeInterval(-1)
+    #expect(!Store.landed(echo, in: [Turn(id: "1", who: .you, text: "something else", at: justBefore)]),
+            "a second message sent right after the first is not taken for the first")
+    #expect(Store.landed(echo, in: [Turn(id: "1", who: .you, text: "look", at: justBefore, pictures: ["/tmp/a.png"])]))
+    #expect(!Store.landed(echo, in: [Turn(id: "1", who: .you, text: "look", at: nil)]), "no time, no match")
 }
 
 @MainActor @Test func onlyPictureFilesShowAsPictures() {

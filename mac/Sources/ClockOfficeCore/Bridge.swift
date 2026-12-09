@@ -144,4 +144,29 @@ public enum Reply {
         // A reply that begins with a path would start with "/", which the session reads as a command.
         return "\(lead) \(files.count == 1 ? "(file:" : "(files:") \(list))"
     }
+
+    private static let attachedTail = Rx(#"^([\s\S]*?)\s*\(files?: (.+)\)\s*$"#, [])
+    private static let listItem = Rx(#""([^"]+)"|(\S+)"#, [])
+
+    /// `compose` read backwards: the user's words and the files a message the app typed carries. Nil for a message
+    /// that does not end in the app's "(file: …)" list. "See" alone was put in for a message of files only.
+    public static func attached(_ message: String) -> (words: String, files: [String])? {
+        guard let g = attachedTail.groups(message) else { return nil }
+        let ns = g[2] as NSString
+        let files = listItem.re.matches(in: g[2], range: NSRange(location: 0, length: ns.length)).map { m in
+            ns.substring(with: m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2))
+        }
+        guard !files.isEmpty, files.allSatisfy({ $0.hasPrefix("/") }) else { return nil }
+        return (g[1] == "See" ? "" : g[1], files)
+    }
+
+    /// A message the user sent with files, as it is shown: their words, the pictures among the files to show
+    /// above them, and the other files as a count. The bubble shown at once after sending and the message read
+    /// back from the session's record both come from here, so the one replaces the other without a change.
+    public static func shown(words: String, files: [String]) -> (words: String, pictures: [String]) {
+        let pictures = files.filter { Linker.pictureTypes.contains(($0 as NSString).pathExtension.lowercased()) }
+        let more = files.count - pictures.count
+        guard more > 0 else { return (words, pictures) }
+        return ((words.isEmpty ? "" : words + " + ") + "\(more) file\(more == 1 ? "" : "s")", pictures)
+    }
 }

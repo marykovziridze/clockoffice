@@ -19,7 +19,7 @@ final class Store {
     /// the session's own record carries it, whatever the session's state does meanwhile (it went with the state, and the
     /// conversation lost the message for a moment and then grew again: the jump after sending a picture).
     private(set) var echo: [String: Echo] = [:]
-    struct Echo: Equatable { let words: String; let pictures: [String]; let files: Int; let at: Date }
+    struct Echo: Equatable { let words: String; let pictures: [String]; let at: Date }
     private(set) var errors: [String: String] = [:]
     /// The last few things said per session, loaded when its conversation is opened.
     private(set) var turns: [String: [Turn]] = [:]
@@ -289,11 +289,16 @@ final class Store {
         }
     }
 
-    /// The message just sent is in the session's record: a message of the user's written after it went out.
-    /// (A two-second margin: the record's clock and this one are the same Mac's, but the record notes the moment
-    /// the session took it in.)
+    /// The message just sent is in the session's record: a message of the user's written after it went out, or
+    /// one from up to five seconds before that says the same (the record notes when the session took it in, and an
+    /// earlier message of the user's must not count).
     static func landed(_ e: Echo, in list: [Turn]) -> Bool {
-        list.contains { $0.who == .you && ($0.at ?? .distantPast) >= e.at.addingTimeInterval(-2) }
+        list.contains { t in
+            guard t.who == .you, let at = t.at else { return false }
+            if at >= e.at { return true }
+            guard at >= e.at.addingTimeInterval(-5) else { return false }
+            return t.text == e.words || (!e.pictures.isEmpty && t.pictures == e.pictures)
+        }
     }
 
     // MARK: Refresh
@@ -795,9 +800,12 @@ final class Store {
         let shown = n == 0 ? message : (words.isEmpty ? "" : words + " + ") + "\(n) file\(n == 1 ? "" : "s")"
         let now = Date()
         sent[s.id] = (shown, s.stamp, now)
-        // The pictures among the files show as pictures, in the user's bubble; the rest as a count.
-        let pictures = Attach.pictures(files)
-        echo[s.id] = Echo(words: n == 0 ? message : words, pictures: pictures, files: files.count - pictures.count, at: now)
+        // A typed message shows in the conversation at once, its pictures as pictures. A one-click answer or an Allow
+        // is not a message of the user's in the session's record, so it would never be replaced: it gets none.
+        if fromBox {
+            let shown = Reply.shown(words: n == 0 ? message : words, files: files)
+            echo[s.id] = Echo(words: shown.words, pictures: shown.pictures, at: now)
+        }
         if fromBox { drafts[s.id] = ""; attachments[s.id] = [] }
         clearError(s.id)
         onCount?(asking.count)

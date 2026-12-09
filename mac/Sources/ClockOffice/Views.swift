@@ -596,9 +596,7 @@ enum Attach {
     static let types: [UTType] = [.fileURL, .image]
 
     /// The attached files that are pictures, by their extension.
-    static func pictures(_ files: [String]) -> [String] {
-        files.filter { Linker.pictureTypes.contains(($0 as NSString).pathExtension.lowercased()) }
-    }
+    static func pictures(_ files: [String]) -> [String] { Reply.shown(words: "", files: files).pictures }
 
     /// The text editor macOS puts in a message box takes a dropped file itself and types its path into the text, so
     /// the drop never reached the app (reproduced in the rig, 2026-11-17, T-32). Files, links and pictures are taken
@@ -1739,9 +1737,7 @@ struct ConversationView: View {
             // the message box vanished and their words were nowhere. It looks as the recorded message will (pictures
             // above the words, laid out the same), so the hand-over from one to the other does not move anything.
             if let e = store.echo[session.id], !Store.landed(e, in: all) {
-                let pictures = Pictures.there(e.pictures)
-                let more = e.files + (e.pictures.count - pictures.count)
-                let words = more == 0 ? e.words : (e.words.isEmpty ? "" : e.words + " + ") + "\(more) file\(more == 1 ? "" : "s")"
+                let pictures = Pictures.there(e.pictures), words = e.words
                 HStack(alignment: .top, spacing: 0) {
                     Spacer(minLength: roomy ? 200 : 64)
                     VStack(alignment: .trailing, spacing: 6) {
