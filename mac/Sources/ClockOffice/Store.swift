@@ -19,7 +19,12 @@ final class Store {
     /// the session's own record carries it, whatever the session's state does meanwhile (it went with the state, and the
     /// conversation lost the message for a moment and then grew again: the jump after sending a picture).
     private(set) var echo: [String: Echo] = [:]
-    struct Echo: Equatable { let words: String; let pictures: [String]; let at: Date }
+    struct Echo: Equatable {
+        let words: String; let pictures: [String]; let at: Date
+        /// Sent while the session worked: the session records it only when it takes it in, up to minutes later.
+        var queued = false
+        var keep: TimeInterval { queued ? 600 : 90 }
+    }
     private(set) var errors: [String: String] = [:]
     /// The last few things said per session, loaded when its conversation is opened.
     private(set) var turns: [String: [Turn]] = [:]
@@ -434,7 +439,7 @@ final class Store {
         // A reply has landed once the session moved on from the state the user answered. One that got no reaction in
         // 90 seconds says so: it used to turn back into the question without a word.
         let before = sent
-        if echo.values.contains(where: { now.timeIntervalSince($0.at) >= 90 }) { echo = echo.filter { now.timeIntervalSince($0.value.at) < 90 } }
+        if echo.values.contains(where: { now.timeIntervalSince($0.at) >= $0.keep }) { echo = echo.filter { now.timeIntervalSince($0.value.at) < $0.value.keep } }
         sent = sent.filter { id, v in visible.contains { $0.id == id && $0.stamp == v.stamp } && now.timeIntervalSince(v.at) < 90 }
         for (id, v) in before where sent[id] == nil {
             if let s = visible.first(where: { $0.id == id }), s.stamp == v.stamp {
@@ -804,7 +809,8 @@ final class Store {
         // is not a message of the user's in the session's record, so it would never be replaced: it gets none.
         if fromBox {
             let shown = Reply.shown(words: n == 0 ? message : words, files: files)
-            echo[s.id] = Echo(words: shown.words, pictures: shown.pictures, at: now)
+            // Masked as the record's copy will be, so the one replaces the other without a change.
+            echo[s.id] = Echo(words: Redactor.redact(shown.words), pictures: shown.pictures, at: now, queued: s.state == .working)
         }
         if fromBox { drafts[s.id] = ""; attachments[s.id] = [] }
         clearError(s.id)
