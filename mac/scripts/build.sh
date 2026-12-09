@@ -90,15 +90,16 @@ if ! swift build -c release >build/swift-build.log 2>&1; then
   # Only this one failure is retried: any other compile error is shown as it is.
   if [ -z "${CLOCKOFFICE_SDK:-}" ] && grep -q "could not be found for macro" build/swift-build.log; then
     NOW="$(xcrun --show-sdk-path 2>/dev/null || true)"; NOW="$(cd "$NOW" 2>/dev/null && pwd -P || echo "$NOW")"
-    for sdk in $(ls -d "$(xcode-select -p)"/SDKs/MacOSX[0-9]*.*.sdk 2>/dev/null | sort -V -r); do
+    while IFS= read -r sdk; do
       [ "$(cd "$sdk" && pwd -P)" = "$NOW" ] && continue
       OLDER="$sdk"; break
-    done
+    done < <(ls -d "$(xcode-select -p)"/SDKs/MacOSX[0-9]*.*.sdk 2>/dev/null | sort -V -r)
   fi
   if [ -z "$OLDER" ]; then tail -20 build/swift-build.log >&2; echo "the build failed (whole log: mac/build/swift-build.log)" >&2; exit 1; fi
   echo "note: the build failed against the default macOS SDK; building against $(basename "$OLDER") instead." >&2
   export SDKROOT="$OLDER"
-  swift build -c release >build/swift-build.log 2>&1 || { tail -20 build/swift-build.log >&2; echo "the build failed (whole log: mac/build/swift-build.log)" >&2; exit 1; }
+  mv build/swift-build.log build/swift-build-default-sdk.log
+  swift build -c release >build/swift-build.log 2>&1 || { tail -20 build/swift-build.log >&2; echo "the build failed with $(basename "$OLDER") too (logs: mac/build/swift-build.log, mac/build/swift-build-default-sdk.log)" >&2; exit 1; }
 fi
 tail -1 build/swift-build.log
 BIN="$(swift build -c release --show-bin-path)"

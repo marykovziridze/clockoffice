@@ -44,3 +44,8 @@ private let echo = Store.Echo(words: "look", pictures: ["/tmp/a.png"], at: sentA
     #expect(Pictures.shape(url.path) == CGSize(width: 30, height: 80))
     #expect(Pictures.shape(dir.appendingPathComponent("gone.png").path) == nil)
 }
+
+@MainActor @Test func aMessageSentToAWorkingSessionWaitsLongerForItsRecord() {
+    #expect(Store.Echo(words: "a", pictures: [], at: sentAt).keep == 90)
+    #expect(Store.Echo(words: "a", pictures: [], at: sentAt, queued: true).keep > 120, "real records came up to 117 s later")
+}
