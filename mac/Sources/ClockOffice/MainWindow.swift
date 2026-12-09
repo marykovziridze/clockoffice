@@ -205,12 +205,20 @@ private struct ConversationPane: View {
     let session: Session
     /// How tall the conversation is now: taller than its room means it scrolls.
     @State private var talk: CGFloat = 0
+    /// Until when the view follows the conversation down as it grows: a few minutes after the user sent something.
+    @State private var following = Date.distantPast
+    private static let end = "conversation-end"
+
+    private func toEnd(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.async {
+            withAnimation(Motion.reduced ? nil : .easeOut(duration: 0.22)) { proxy.scrollTo(Self.end, anchor: .bottom) }
+        }
+    }
     @Environment(Store.self) private var store
     @Environment(SurfaceModel.self) private var surface
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let sent = store.sentText(session) != nil
         VStack(alignment: .leading, spacing: 0) {
             column {
                 // The link sits on the title's line, not between the title and the state under it.
@@ -223,14 +231,34 @@ private struct ConversationPane: View {
             Rectangle().fill(theme.hair).frame(height: 1)
             // A short conversation starts at the top; a long one opens at its newest words.
             GeometryReader { area in
+                ScrollViewReader { proxy in
                 ScrollView(.vertical) {
-                    column { ConversationView(session: session, limit: 8, roomy: true, scrolls: talk + 44 > area.size.height) }
-                        .background(GeometryReader { g in Color.clear.preference(key: TalkHeight.self, value: g.size.height) })
-                        .onPreferenceChange(TalkHeight.self) { talk = $0 }
-                        .padding(.vertical, 22)
-                        .frame(minHeight: area.size.height, alignment: .top)
+                    VStack(spacing: 0) {
+                        column { ConversationView(session: session, limit: 8, roomy: true, scrolls: talk + 44 > area.size.height) }
+                            .background(GeometryReader { g in Color.clear.preference(key: TalkHeight.self, value: g.size.height) })
+                            .onPreferenceChange(TalkHeight.self) { talk = $0 }
+                            .padding(.vertical, 22)
+                        // The very end, below the padding: going there shows the newest words with their room under
+                        // them. (Going to the message itself put it flush with the bottom edge, and the view then
+                        // snapped the last 22 points: the lift after sending.)
+                        Color.clear.frame(height: 0).id(Self.end)
+                    }
+                    .frame(minHeight: area.size.height, alignment: .top)
                 }
                 .defaultScrollAnchor(.bottom)
+                // A new message (the user's, Claude's) rises in at the foot while the ones above move up in the same
+                // motion, as in common chat apps: the system keeps the foot in place as the content grows (macOS 15+).
+                // The app's own way (scroll after the message had appeared) moved the earlier messages up a moment
+                // later, out of step.
+                .modifier(BottomPinned())
+                // macOS 14 has no such anchor: the old way, one glide after a send and following for a while.
+                .onChange(of: store.echo[session.id]?.at) { _, at in
+                    guard let at, !BottomPinned.native else { return }
+                    following = at.addingTimeInterval(180)
+                    toEnd(proxy)
+                }
+                .onChange(of: talk) { _, _ in if !BottomPinned.native, Date() < following { toEnd(proxy) } }
+                }
             }
             Rectangle().fill(theme.hair).frame(height: 1)
             column {
@@ -239,8 +267,10 @@ private struct ConversationPane: View {
                     // to go the moment the user sent and come back when the session's record caught up: the
                     // conversation above grew and shrank by the box's height each time, and jumped in one frame
                     // (filmed in the rig, 2026-11-17, T-27).
+                    // It now stays as it is, ready for the next message, as in common chat apps: the message leaves it
+                    // the moment Return is pressed. (Dimmed and resting, the box took the caret away and gave it back,
+                    // a second state change on every send.)
                     AnswerArea(session: session)
-                        .disabled(sent).opacity(sent ? 0.4 : 1)
                     SessionFooter(session: session)
                 }
             }
@@ -249,13 +279,7 @@ private struct ConversationPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // A file dropped anywhere on the conversation is attached to the next message (T-32).
         .modifier(DropsAttachments(session: session, radius: 0))
-        // The box dims and comes back on the app's own curve, not in a single frame.
-        .animation(Motion.reduced ? nil : Motion.push, value: sent)
-        // Resting took the caret out of the box; it comes back when the box does, so the next message can be typed
-        // at once. (When the box was taken away and put back, putting it back gave the caret: verifier, T-27.)
-        .onChange(of: sent) { _, now in
-            if !now { surface.focusRequest = session.id }
-        }
+
     }
 
     private func column<C: View>(@ViewBuilder _ content: () -> C) -> some View {
@@ -263,5 +287,13 @@ private struct ConversationPane: View {
             .frame(maxWidth: Self.column, alignment: .leading)
             .padding(.horizontal, 28)
             .frame(maxWidth: .infinity)
+    }
+}
+
+/// Keeps a scrolling conversation's foot in place when its content grows, where the system can (macOS 15+).
+private struct BottomPinned: ViewModifier {
+    static var native: Bool { if #available(macOS 15, *) { true } else { false } }
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) { content.defaultScrollAnchor(.bottom, for: .sizeChanges) } else { content }
     }
 }
