@@ -408,8 +408,8 @@ struct MarkdownMessage: View {
         let code: String
         let roomy: Bool
         @Environment(\.theme) private var theme
-        @State private var copied = false
-        @State private var hover = false
+        @Local private var copied = false
+        @Local private var hover = false
 
         var body: some View {
             VStack(alignment: .leading, spacing: 2) { // the Copy area's own 6 below makes the gap
