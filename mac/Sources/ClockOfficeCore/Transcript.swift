@@ -34,6 +34,17 @@ public enum AnySendable: Sendable {
         default: self = .null
         }
     }
+    /// The plain value again, for writing it out as JSON.
+    var plain: Any {
+        switch self {
+        case .string(let s): return s
+        case .number(let n): return n
+        case .bool(let b): return b
+        case .array(let a): return a.map(\.plain)
+        case .object(let o): return o.mapValues(\.plain)
+        case .null: return NSNull()
+        }
+    }
     public var string: String? { if case .string(let s) = self { return s }; return nil }
     public var array: [AnySendable]? { if case .array(let a) = self { return a }; return nil }
     public var object: [String: AnySendable]? { if case .object(let o) = self { return o }; return nil }
@@ -145,6 +156,8 @@ public struct Turn: Identifiable, Equatable, Sendable {
     /// Pictures that came with the message: files on this Mac (a screenshot the user dragged in, or one they pasted,
     /// kept by `PastedPictures`). Some may be gone by the time they are shown.
     public var pictures: [String]
+    /// Pages the session opened on this Mac in this turn, or names by their path.
+    var pages: [LocalPage] = []
     public init(id: String, who: Who, text: String, at: Date? = nil, pictures: [String] = []) {
         self.id = id; self.who = who; self.text = text; self.at = at; self.pictures = pictures
     }
@@ -183,6 +196,8 @@ public extension Transcript {
 
     private static func turns(in lines: [Data.SubSequence]) -> [Turn] {
         var turns: [Turn] = []
+        // Opened before a word was said in the turn: they go with its first words.
+        var opened: [LocalPage] = []
         for (n, raw) in lines.enumerated() {
             // Skip the bulk (request blobs, attachments) without parsing it: only lines that say they are a
             // user or assistant message are read, however long they are.
@@ -238,22 +253,34 @@ public extension Transcript {
                 if let a = Reply.attached(said) {
                     let shown = Reply.shown(words: a.words, files: a.files)
                     if !shown.pictures.isEmpty { pictures = shown.pictures }
+                    opened = []
                     turns.append(Turn(id: id, who: .you, text: Redactor.redact(shown.words), at: at, pictures: pictures))
                     continue
                 }
                 pictures += Words.shots(in: said).filter { !pictures.contains($0) }
+                opened = []
                 turns.append(Turn(id: id, who: .you, text: Words.tidyPrompt(Redactor.redact(said)), at: at, pictures: pictures))
             } else {
                 let text = ((content as? [[String: Any]]) ?? []).filter { $0["type"] as? String == "text" }
                     .compactMap { $0["text"] as? String }.joined(separator: "\n")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { continue }
-                let turn = Turn(id: id, who: .assistant, text: Redactor.redact(text), at: at)
+                for b in (content as? [[String: Any]]) ?? [] where b["type"] as? String == "tool_use" {
+                    opened += LocalPage.opened(tool: b["name"] as? String ?? "", input: b["input"] as? [String: Any] ?? [:], folder: o["cwd"] as? String).filter { !opened.contains($0) }
+                }
+                if text.isEmpty {
+                    if !opened.isEmpty, let last = turns.last, last.who == .assistant { turns[turns.count - 1].pages += opened.filter { !last.pages.contains($0) }; opened = [] }
+                    continue
+                }
+                var turn = Turn(id: id, who: .assistant, text: Redactor.redact(text), at: at)
+                turn.pages = opened + LocalPage.named(in: text).filter { !opened.contains($0) }
+                opened = []
                 // Within one turn only the latest words stand; earlier status lines are replaced.
                 // The turn keeps the id of its first words, so a view knows it as the same message while it grows
                 // (with the newest line's id it came in anew on every status line).
                 if let last = turns.last, last.who == .assistant {
+                    let pages = last.pages + turn.pages.filter { !last.pages.contains($0) }
                     turns[turns.count - 1] = Turn(id: last.id, who: .assistant, text: turn.text, at: turn.at)
+                    turns[turns.count - 1].pages = pages
                 } else { turns.append(turn) }
             }
         }
@@ -271,7 +298,7 @@ public enum Redactor {
         Rx(#"\bAKIA[0-9A-Z]{12,}"#, []),
         Rx(#"\bAIza[0-9A-Za-z_-]{10,}"#, []),
         Rx(#"\beyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]+)*"#, []),
-        Rx(#"\b\w+:[^\s@/]+@[\w.-]+"#, []),
+        Rx(#"\b\w{1,64}:[^\s@/]{1,512}@[\w.-]+"#, []) /* capped: long runs of "a:" took seconds */,
     ]
     public static func redact(_ s: String) -> String {
         patterns.reduce(s) { $1.replace($0, with: "…") }

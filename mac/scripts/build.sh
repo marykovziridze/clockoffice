@@ -108,7 +108,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APPEX/Contents/MacOS" "$APPEX/Contents/Resources"
 cp "$BIN/ClockOffice" "$APP/Contents/MacOS/ClockOffice"
 cp "$BIN/ClockOfficeWidget" "$APPEX/Contents/MacOS/ClockOfficeWidget"
-cp Resources/menu-glyph.svg "$APP/Contents/Resources/"
+cp Resources/menu-glyph.svg Resources/icon-clock.png "$APP/Contents/Resources/"   # the picture is also the phone page's home-screen icon
 if [ -f "$LOOK/look.json" ]; then
   # The look's own files, over the standard ones; the widget needs the picture and the settings too.
   cp build/look.json "$LOOK/mark.png" "$LOOK/spin.png" "$LOOK/menu-glyph.svg" "$APP/Contents/Resources/"

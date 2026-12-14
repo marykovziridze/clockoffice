@@ -27,6 +27,12 @@ if [ "${1:-}" = "--remove" ]; then
   echo "Removing ClockOffice."
   osascript -e "tell application id \"$ID\" to quit" >/dev/null 2>&1 || true
   sleep 1
+  # The phone page's address in Tailscale: a normal quit takes it back, a crash leaves it. Only ClockOffice's own.
+  for ts in /usr/local/bin/tailscale /opt/homebrew/bin/tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
+    [ -x "$ts" ] || continue
+    if "$ts" serve status --json 2>/dev/null | grep -q '"http://127.0.0.1:47864"'; then "$ts" serve --http=80 off >/dev/null 2>&1 || echo "Tailscale still shares the phone page's address: run $ts serve --http=80 off"; fi
+    break
+  done
   # Settings first: with the app's folder gone, a status line still pointing at its relay script would show an
   # error in Claude Code instead of your own line. The app takes its own entries out and backs the file up.
   if [ -x "$APP/Contents/MacOS/ClockOffice" ]; then

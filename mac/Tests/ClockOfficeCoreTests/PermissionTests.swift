@@ -148,13 +148,15 @@ private func waitFor(_ what: () -> Bool) async throws {
     #expect(server.permissions.all().isEmpty)
 }
 
-@Test func stoppingTheServerLetsGoOfEveryRequest() async throws {
+/// No decision, and no answer that ends the hook either: it comes back when the app is up again.
+@Test func stoppingTheServerBreaksEveryLineWithoutAWord() async throws {
     let (server, port) = try await startServer()
     async let reply = postPermission(port, permissionBody("s6"))
     try await waitFor { server.permissions.ask(for: "s6") != nil }
     server.stop()
-    let (status, data) = try #require(await reply)
-    #expect(status == 200 && data.isEmpty)
+    let r = await reply
+    #expect(r == nil)
+    #expect(server.permissions.all().isEmpty)
 }
 
 @Test func hookSwitchInstallsTheWaitingPermissionHookAndUpgradesAnOldOne() throws {
@@ -174,7 +176,7 @@ private func waitFor(_ what: () -> Bool) async throws {
     #expect(perm.count == 1, "the old entry is replaced, not kept beside the new one")
     let h = (perm[0]["hooks"] as! [[String: Any]])[0]
     let cmd = h["command"] as! String
-    #expect(cmd.contains("/permission") && cmd.contains(" -f ") && cmd.hasSuffix("|| true"))
+    #expect(cmd.contains("/permission") && cmd.contains(" -f ") && cmd.contains("x-clockoffice-since"))
     #expect((h["timeout"] as! Int) > ClaudeHooks.permissionWait, "Claude Code's limit outlasts curl's own")
     let pre = hooks["PreToolUse"] as! [[String: Any]]
     #expect(pre.count == 1 && ((pre[0]["hooks"] as! [[String: Any]])[0]["timeout"] as! Int) == 3)
@@ -212,4 +214,51 @@ func liveRequestFromARealSession() async throws {
     default: note("decided \(server.permissions.decide(a.id, allow: true))")
     }
     try await Task.sleep(nanoseconds: 3_000_000_000)
+}
+
+// MARK: a restart of the app while a question waits (2026-12-14: an update cut an open question off from the phone)
+
+/// The very command Claude Code runs, with a port of its own.
+private func runHook(_ port: UInt16, _ body: Data) -> Task<Shell.Result, Never> {
+    let command = ClaudeHooks.permissionCommand(Edition(port: port))
+    return Task.detached { Shell.run("/bin/sh", ["-c", command], stdin: String(decoding: body, as: UTF8.self), timeout: 40) }
+}
+
+@Test func anOpenQuestionComesBackAfterARestartOfTheApp() async throws {
+    let (first, port) = try await startServer()
+    let asked = Date()
+    let hook = runHook(port, permissionBody("s", tool: "AskUserQuestion"))
+    try await waitFor { first.permissions.ask(for: "s") != nil }
+    first.stop()
+    try await Task.sleep(nanoseconds: 3_000_000_000)
+    let second = SnapshotServer(); try second.start(port: port); defer { second.stop() }
+    try await waitFor { second.permissions.ask(for: "s") != nil }
+    let back = try #require(second.permissions.ask(for: "s"))
+    #expect(abs(back.at.timeIntervalSince(asked)) < 2, "it keeps the time it was asked"); #expect(back.arrived.timeIntervalSince(back.at) >= 2)
+    #expect(second.permissions.settle(back.id, PermissionDesk.decision(allow: true)))
+    let r = await hook.value
+    #expect(r.status == 0); #expect(r.stdout == String(decoding: PermissionDesk.decision(allow: true), as: UTF8.self))
+}
+
+@Test func theHookEndsAtOnceWhenTheAppIsClosedOrLetsGo() async throws {
+    let (server, port) = try await startServer()
+    let hook = runHook(port, permissionBody("s"))
+    try await waitFor { server.permissions.ask(for: "s") != nil }
+    server.permissions.releaseAll()
+    let gone = await hook.value
+    #expect(gone.status == 0); #expect(gone.stdout.isEmpty)
+    server.stop()
+    let t = Date(), closed = await runHook(port, permissionBody("s")).value
+    #expect(closed.status == 0); #expect(closed.stdout.isEmpty); #expect(Date().timeIntervalSince(t) < 2)
+}
+
+@Test func aQuestionThatComesBackNeverTakesTheNewOnesPlace() async throws {
+    let (server, port) = try await startServer(); defer { server.stop() }
+    let new = runHook(port, permissionBody("s", tool: "Bash"))
+    try await waitFor { server.permissions.ask(for: "s") != nil }
+    let id = server.permissions.ask(for: "s")!.id
+    let old = Shell.run("/usr/bin/curl", ["-s", "-m", "5", "-H", "x-clockoffice: hook", "-H", "x-clockoffice-since: \(Int(Date().timeIntervalSince1970) - 600)", "--data-binary", String(decoding: permissionBody("s", tool: "Edit"), as: UTF8.self), "http://127.0.0.1:\(port)/permission"])
+    #expect(old.status == 0); #expect(old.stdout.isEmpty)
+    #expect(server.permissions.all().map(\.id) == [id])
+    server.permissions.releaseAll(); _ = await new.value
 }

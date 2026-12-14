@@ -52,3 +52,36 @@ private func links(_ markdown: String) -> [String] {
     let tool = Prose.styled("open `/usr/bin/true` now", folder: "/tmp")
     for run in tool.runs { if let url = run.link { #expect(Linker.click(Linker.outer(url) ?? url) != .edit("/usr/bin/true", line: nil)) } }
 }
+
+/// macOS's login service stopped answering on 2026-12-14, and the right-click menu waited for it with the whole app.
+@MainActor @Test func theMenuOpensWhileMacOSDoesNotAnswerAboutLogin() async throws {
+    let never = DispatchSemaphore(value: 0)
+    let login = LoginItem(read: { never.wait(); return true }, change: { _ in })
+    let bar = MenuBar(store: Store(fixture: [], replyable: []), visible: false, login: login)
+    let started = Date()
+    let menu = bar.buildMenu()
+    #expect(Date().timeIntervalSince(started) < 2)
+    let entry = try #require(menu.items.first { $0.title == "Open at login" })
+    #expect(entry.action == nil); #expect(entry.state == .off)
+    for _ in 0..<3 { never.signal() }
+    for _ in 0..<100 where login.on == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+    #expect(login.on == true)
+}
+
+@MainActor @Test func theMacIsKeptAwakeOnlyForThePhonePageAndOnlyOnTheCharger() {
+    func claims() -> Int {
+        Shell.run("/usr/bin/pmset", ["-g", "assertions"]).stdout.split(separator: "\n")
+            .filter { $0.contains("pid \(ProcessInfo.processInfo.processIdentifier)(") && $0.contains("PreventUserIdleSystemSleep") && $0.contains("phone page") }.count
+    }
+    var charger = true
+    let awake = KeepAwake(plugged: { charger })
+    #expect(claims() == 0)
+    awake.wanted = true
+    #expect(awake.held); #expect(claims() == 1)
+    charger = false; awake.settle()
+    #expect(!awake.held); #expect(claims() == 0)
+    charger = true; awake.settle(); awake.settle()
+    #expect(claims() == 1)
+    awake.wanted = false
+    #expect(!awake.held); #expect(claims() == 0)
+}

@@ -390,7 +390,7 @@ public final class SnapshotServer: @unchecked Sendable {
     }
 
     public func stop() {
-        permissions.releaseAll()
+        permissions.dropAll()
         lock.lock()
         // Already stopped: nothing to do. A second stop that bumped the generation again dropped the first one's
         // "stopped" before it was told, and told none of its own (unchanged): the last word was "listening"
@@ -479,7 +479,9 @@ public final class SnapshotServer: @unchecked Sendable {
                     default: break
                     }
                 }
-                if permissions.park(payload, on: conn) { return }
+                let since = head.range(of: #"(?im)^x-clockoffice-since:\s*(\d{9,11})\s*$"#, options: .regularExpression)
+                    .flatMap { TimeInterval(head[$0].split(separator: ":")[1].trimmingCharacters(in: .whitespacesAndNewlines)) }.map(Date.init(timeIntervalSince1970:))
+                if permissions.park(payload, on: conn, since: since) { return }
             }
             status = "400 Bad Request"
         } else if hostOK && first.hasPrefix("POST /status ") {

@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import ServiceManagement
 import ClockOfficeCore
 import ClockOfficeUI
 
@@ -15,6 +14,8 @@ final class DropdownPanel: NSPanel {
 final class MenuBar: NSObject {
     let store: Store
     let surface = SurfaceModel(kind: .panel)
+    private let login: LoginItem
+    private let setupWindow = PhoneSetupWindow()
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var panel: DropdownPanel?
     private var outsideClicks: Any?
@@ -26,9 +27,11 @@ final class MenuBar: NSObject {
 
     /// `visible: false` is for the test rig: the same object and the same menu, without a second icon in
     /// the real menu bar.
-    init(store: Store, visible: Bool = true) {
+    init(store: Store, visible: Bool = true, login: LoginItem? = nil) {
         self.store = store
+        self.login = login ?? LoginItem()
         super.init()
+        self.login.look()
         item.isVisible = visible
         if let b = item.button {
             b.image = Assets.menuGlyph() ?? NSImage(systemSymbolName: "circle.grid.3x3.fill", accessibilityDescription: nil)
@@ -247,7 +250,12 @@ final class MenuBar: NSObject {
         s.target = self; s.state = store.summariesOn ? .on : .off
         s.toolTip = "Uses a small model through your own Claude Code, inside your plan. Off: wording rules only."
         let l = menu.addItem(withTitle: "Open at login", action: #selector(toggleLogin), keyEquivalent: "")
-        l.target = self; l.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        l.target = self; l.state = login.on == true ? .on : .off
+        if login.on == nil || login.waiting {
+            l.action = nil // greyed out
+            l.toolTip = "macOS isn't saying whether ClockOffice opens at login. Restarting the Mac usually helps."
+        }
+        login.look() // for the next time the menu opens
         let d = menu.addItem(withTitle: "Show in Dock", action: #selector(toggleDock), keyEquivalent: "")
         d.target = self; d.state = DockIcon.shown ? .on : .off
         d.toolTip = "Off: ClockOffice lives in the menu bar only. Open ClockOffice above still opens the window."
@@ -257,6 +265,7 @@ final class MenuBar: NSObject {
         let u = menu.addItem(withTitle: "Show usage and model", action: #selector(toggleUsage), keyEquivalent: "")
         u.target = self; u.state = StatusLineRelay.isInstalled() ? .on : .off
         u.toolTip = "Puts a small relay in front of your Claude Code status line in ~/.claude/settings.json (a backup is kept). Your status line stays as it is. Off: no limits or model shown here."
+        if let phone = store.phone { menu.addItem(phoneItem(phone)) }
         menu.addItem(.separator())
         let editors = Hosts.editors()
         if editors.isEmpty {
@@ -310,10 +319,149 @@ final class MenuBar: NSObject {
     }
 
     @objc private func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
-        } catch {
-            alert("Couldn't change the login setting", "\(error.localizedDescription)")
+        login.toggle { [weak self] problem in
+            if let problem { self?.alert("Couldn't change the login setting", problem) }
+        }
+    }
+
+    // MARK: Phone page
+
+    private func phoneItem(_ phone: Phone) -> NSMenuItem {
+        let item = NSMenuItem(title: "Phone page", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        func note(_ words: String) { sub.addItem(withTitle: words, action: nil, keyEquivalent: "").isEnabled = false }
+        func add(_ words: String, _ action: Selector) { sub.addItem(withTitle: words, action: action, keyEquivalent: "").target = self }
+        item.state = phone.state == .off ? .off : .on
+        switch phone.state {
+        case .off:
+            note("Off: nothing is shared")
+            add("Turn on…", #selector(phoneOn))
+        case .starting: note("Starting…")
+        case .on(let host):
+            note("On: \(host)")
+            note(phone.awake.held ? "Keeping the Mac awake while plugged in" : "On battery: the Mac may sleep, and the page with it")
+            add("Copy the address for your phone", #selector(phoneCopy))
+            add("Set up your iPhone…", #selector(phoneSetUp))
+            if phone.push.isOn { add("Send a test notification", #selector(phoneTest)) }
+            add("Lock the phone now", #selector(phoneLock))
+        case .failed(let why):
+            note("Not working: " + Words.clip(why, 90))
+            add("Try again", #selector(phoneRetry))
+        }
+        if phone.state != .off {
+            add("Answer from the phone", #selector(phoneAnswers))
+            sub.items.last?.state = phone.answering ? .on : .off
+        }
+        if phone.gate.isBlocked { add("5 wrong passcodes: let the phone try again", #selector(phoneUnblock)) }
+        sub.addItem(.separator())
+        if phone.gate.isSet { add("Change the passcode…", #selector(phonePasscode)) }
+        if phone.cert.host != nil { add("Make a new certificate…", #selector(phoneRenew)) }
+        if phone.state != .off { add("Turn off", #selector(phoneOff)) }
+        item.submenu = sub
+        return item
+    }
+
+    @objc private func phoneOn() {
+        guard let phone = store.phone else { return }
+        guard phone.gate.isSet || askPasscode(phone) else { return }
+        phone.wanted = true
+        phoneRetry()
+    }
+
+    @objc private func phoneRetry() {
+        store.phone?.start { [weak self] problem in
+            guard let self, let phone = self.store.phone else { return }
+            if let problem { self.alert("The phone page is not on", problem) }
+            else if case .on = phone.state { self.phoneSetUp() }
+        }
+    }
+
+    /// The one-time step on the phone: it learns to recognise this Mac.
+    @objc private func phoneSetUp() {
+        guard let phone = store.phone else { return }
+        hide()
+        phone.setUp(visited: { [weak self] in self?.setupWindow.done() }) { [weak self] r in
+            switch r {
+            case .success(let s): self?.setupWindow.show(s)
+            case .failure(let e): self?.alert("The setup can't start", e.localizedDescription)
+            }
+        }
+    }
+
+    @objc private func phoneRenew() {
+        guard let phone = store.phone else { return }
+        hide(); busy = true
+        let a = NSAlert()
+        a.messageText = "Make a new certificate?"
+        a.informativeText = "Your iPhone stops recognising this Mac until you set it up once more."
+        a.addButton(withTitle: "Make a new one"); a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        let yes = a.runModal() == .alertFirstButtonReturn
+        busy = false
+        guard yes else { return }
+        phone.renew { [weak self] problem in if let problem { self?.alert("The phone page is not on", problem) } else { self?.phoneSetUp() } }
+    }
+
+    @objc private func phoneOff() {
+        store.phone?.wanted = false
+        store.phone?.stop()
+    }
+
+    /// Off at first: from then on whoever unlocks the page can tell Claude what to do on this Mac.
+    @objc private func phoneAnswers() {
+        guard let phone = store.phone else { return }
+        if phone.answering { phone.answering = false; store.showPhone(); return }
+        hide(); busy = true
+        let a = NSAlert()
+        a.messageText = "Let the phone answer?"
+        a.informativeText = "With the passcode, the phone can then type into your sessions and press Allow or Deny. Whoever can do that can have Claude change files on this Mac.\n\nFor Allow and Deny, two entries in ~/.claude/settings.json are added or brought up to date, so a request waits up to 12 hours for you. The old file is kept as a backup."
+        a.addButton(withTitle: "Let it answer"); a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        let yes = a.runModal() == .alertFirstButtonReturn
+        busy = false
+        guard yes else { return }
+        do { if !ClaudeHooks.isInstalled() { try ClaudeHooks.set(true, backups: Store.supportDirectory.appendingPathComponent("settings-backups")) } }
+        catch { alert("Replies work, Allow and Deny don't yet", error.localizedDescription) }
+        phone.answering = true
+        store.showPhone()
+    }
+
+    @objc private func phoneTest() {
+        store.phone?.nudge { [weak self] problem in if let problem { self?.alert("No notification was sent", problem) } }
+    }
+    @objc private func phoneCopy() { if case .on(let host) = store.phone?.state { copy("https://" + host) } }
+    @objc private func phoneLock() { store.phone?.gate.lockNow() }
+    @objc private func phoneUnblock() { store.phone?.gate.letTryAgain() }
+    @objc private func phonePasscode() { if let phone = store.phone { _ = askPasscode(phone) } }
+
+    private func copy(_ s: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s, forType: .string) }
+
+    /// Asks for a passcode twice and sets it. False when the user changed their mind.
+    private func askPasscode(_ phone: Phone) -> Bool {
+        hide()
+        busy = true
+        defer { busy = false }
+        var problem = ""
+        while true {
+            let a = NSAlert()
+            a.messageText = "Choose a passcode for the phone page"
+            a.informativeText = (problem.isEmpty ? "" : problem + "\n\n") + "6 to 12 digits. Don't use your iPhone's own passcode."
+            let box = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 60))
+            let one = NSSecureTextField(frame: NSRect(x: 0, y: 34, width: 240, height: 24))
+            let two = NSSecureTextField(frame: NSRect(x: 0, y: 2, width: 240, height: 24))
+            one.placeholderString = "Passcode"; two.placeholderString = "The same again"
+            one.nextKeyView = two
+            box.addSubview(one); box.addSubview(two)
+            a.accessoryView = box
+            a.addButton(withTitle: "Set passcode"); a.addButton(withTitle: "Cancel")
+            a.window.initialFirstResponder = one
+            NSApp.activate(ignoringOtherApps: true)
+            guard a.runModal() == .alertFirstButtonReturn else { return false }
+            if let p = PhoneGate.problem(one.stringValue) { problem = p; continue }
+            guard one.stringValue == two.stringValue else { problem = "The two were not the same."; continue }
+            if phone.gate.set(one.stringValue) { return true }
+            problem = "It could not be saved. Try again."
         }
     }
 

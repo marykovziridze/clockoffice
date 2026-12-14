@@ -39,6 +39,30 @@ and takes you to the right window. Plus a desktop widget and a full window.
 - A reply is refused if the session changed since you saw it (another status, a later moment, a newer message or
   dialog), or if it starts with a character Claude Code reads as a command: `/` `!` `#` `@` `&` `?`.
 
+## Phone page (off by default)
+Your sessions on your iPhone: who is waiting, the conversations, and answering them.
+- Needs [Tailscale](https://tailscale.com) on the Mac and the phone, both signed in to the same account.
+- Right-click the icon in the menu bar → "Phone page" → "Turn on…", and choose a passcode. A QR code then opens the
+  steps on the phone: it installs the page's own certificate, so the phone recognises your Mac, and adds the page to the
+  home screen. Install it only if the number on the phone is the one on your Mac. "Set up your iPhone…" shows it again.
+- "Answer from the phone", in the same menu, is a switch of its own. With it on you can reply, pick a question's answer,
+  and press Allow or Deny. Allow is offered only when the whole request fits on the page; a press goes out after four
+  seconds, with an Undo. A permission request waits up to 12 hours.
+- Questions, plans and permissions can be answered in any Claude Code session, wherever it runs: a question dialog with
+  all its parts, a plan to approve or send back with what should change, Allow and Deny.
+- Typing a message reaches the sessions ClockOffice itself can type into (an editor's terminal with the extension), not
+  those in the Claude app. With Remote Control on, the page links to such a session in the Claude app instead.
+- Photos and files go along with a reply: the + in the message box, or paste a copied picture in it. Up to four, 8 MB each.
+- A page a session opened on the Mac (`localhost` or an `.html` file) opens on the phone too: tap it in the conversation.
+- Notifications, from the home-screen icon only: "Turn on" at the foot of the list. The phone is told when a session
+  needs you and nobody has touched the Mac for two minutes, once per question.
+- One unlock lasts five minutes. After five wrong passcodes the phone stays locked until you allow it in the same menu.
+- The page is on your own Tailscale network only, over https with a certificate made on your Mac. A certificate from a
+  public maker would put the Mac's name in a public list, so the app never asks for one. Yours is good for that one
+  address, and the key that could sign another is deleted at once. It lasts 820 days.
+- The Mac has to be awake and ClockOffice running. While the page is on and the charger is in, ClockOffice keeps the
+  Mac from falling asleep by itself; on battery, or with the lid closed, it sleeps as usual.
+
 ## Build
 No Xcode needed, only the command-line tools (`xcode-select --install`).
 

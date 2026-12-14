@@ -21,7 +21,12 @@ public final class PermissionDesk: @unchecked Sendable {
         public var toolName: String
         /// The subagent that asks, when it is one (Claude Code's `agent_id`); nil for the session's main agent.
         public var agentId: String?
+        /// When Claude Code asked. A request that comes back after a restart of the app keeps its own time.
         public var at: Date
+        /// When it reached this app.
+        public var arrived = Date()
+        /// What the tool was asked to do, as Claude Code handed it over (JSON): what Allow would allow.
+        public var input = Data()
     }
 
     private struct Open {
@@ -36,19 +41,23 @@ public final class PermissionDesk: @unchecked Sendable {
     /// How long a request is held before the app lets go of it (the hook's own limit is longer).
     let holdFor: TimeInterval
 
-    public init(holdFor: TimeInterval = 570) { self.holdFor = holdFor }
+    public init(holdFor: TimeInterval = TimeInterval(ClaudeHooks.permissionWait - 20)) { self.holdFor = holdFor }
 
     /// Holds a hook's connection open until the user decides. False when the body is not a permission request.
-    func park(_ body: Data, on conn: NWConnection) -> Bool {
+    func park(_ body: Data, on conn: NWConnection, since: Date? = nil) -> Bool {
         guard let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
               let sid = o["session_id"] as? String, let tool = o["tool_name"] as? String else { return false }
         let agent = o["agent_id"] as? String
-        let ask = Ask(id: UUID().uuidString, sessionId: sid, toolName: tool, agentId: agent, at: Date())
+        let input = (o["tool_input"] as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) } ?? Data()
+        let ask = Ask(id: UUID().uuidString, sessionId: sid, toolName: tool, agentId: agent, at: min(since ?? Date(), Date()), input: input)
         // One agent asks one permission at a time: its older request was answered in the terminal. Subagents of the
         // same session ask in parallel under the same session_id (verifier 1 of T-30, measured), so only the same
         // agent's older request is let go.
         lock.lock()
-        let older = open.values.filter { $0.ask.sessionId == sid && $0.ask.agentId == agent }.map(\.ask.id)
+        let same = open.values.filter { $0.ask.sessionId == sid && $0.ask.agentId == agent }
+        // One that comes back after a newer one of the same agent was answered in the meantime.
+        if same.contains(where: { $0.ask.at > ask.at }) { lock.unlock(); Self.send(conn, Data()); return true }
+        let older = same.map(\.ask.id)
         open[ask.id] = Open(ask: ask, conn: conn)
         lock.unlock()
         older.forEach(release)
@@ -79,7 +88,13 @@ public final class PermissionDesk: @unchecked Sendable {
         onChange?()
     }
 
-    /// Lets go of every request without deciding (the app is quitting).
+    /// Breaks every line without a word (the app is quitting): the hooks come back when it is up again (`ClaudeHooks`).
+    public func dropAll() {
+        lock.lock(); let all = Array(open.values); open = [:]; lock.unlock()
+        all.forEach { $0.conn.cancel() }
+    }
+
+    /// Lets go of every request without deciding.
     public func releaseAll() {
         lock.lock(); let ids = Array(open.keys); lock.unlock()
         ids.forEach(release)
@@ -109,10 +124,14 @@ public final class PermissionDesk: @unchecked Sendable {
     /// Answers one request. False when it is no longer waiting (answered in the terminal, or the session moved on):
     /// nothing is decided then.
     @discardableResult
-    public func decide(_ id: String, allow: Bool) -> Bool {
+    public func decide(_ id: String, allow: Bool) -> Bool { settle(id, Self.decision(allow: allow)) }
+
+    /// Hands a request the answer it is waiting for, whatever kind it is.
+    @discardableResult
+    public func settle(_ id: String, _ answer: Data) -> Bool {
         lock.lock(); let o = open.removeValue(forKey: id); lock.unlock()
         guard let o else { return false }
-        Self.send(o.conn, Self.decision(allow: allow))
+        Self.send(o.conn, answer)
         onChange?()
         return true
     }
@@ -127,6 +146,36 @@ public final class PermissionDesk: @unchecked Sendable {
         }
         let o: [String: Any] = ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": d]]
         return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
+    }
+
+    private static func answer(_ d: [String: Any]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": d]], options: [.sortedKeys])) ?? Data()
+    }
+    /// A plan approved, as it stands. (Claude Code wants its words back with a yes: "need updatedInput". Measured on
+    /// 2.1.346, 2026-12-14: "User has approved your plan", and the session asks for permissions as usual after it.)
+    public static func approval(_ input: Data) -> Data? {
+        (try? JSONSerialization.jsonObject(with: input) as? [String: Any]).map { answer(["behavior": "allow", "updatedInput": $0]) }
+    }
+    /// A plan sent back with what should change. The session stays in planning and presents it again.
+    public static func feedback(_ words: String) -> Data {
+        answer(["behavior": "deny", "message": "The user has not approved this plan yet. They answered from their phone, through ClockOffice: \"\(words)\". Change the plan accordingly and present it again."])
+    }
+    /// The answers to a question dialog, by the question's own words. Nil when they do not fit the questions asked.
+    public static func answers(_ input: Data, picks: [[Int]], words: [String]) -> Data? {
+        guard var o = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any], let asked = o["questions"] as? [[String: Any]],
+              !asked.isEmpty, picks.count == asked.count, words.count == asked.count else { return nil }
+        var said: [String: String] = [:]
+        for (i, q) in asked.enumerated() {
+            guard let text = q["question"] as? String, said[text] == nil else { return nil }
+            let labels = (q["options"] as? [[String: Any]] ?? []).map { $0["label"] as? String ?? "" }, many = q["multiSelect"] as? Bool == true
+            let chosen = Set(picks[i]).sorted()
+            guard chosen.allSatisfy({ labels.indices.contains($0) }) else { return nil }
+            let all = chosen.map { labels[$0] } + (words[i].isEmpty ? [] : [words[i]])
+            guard !all.isEmpty, many || all.count == 1 else { return nil }
+            said[text] = all.joined(separator: ", ")
+        }
+        o["answers"] = said
+        return answer(["behavior": "allow", "updatedInput": o])
     }
 
     private static func send(_ conn: NWConnection, _ body: Data) {

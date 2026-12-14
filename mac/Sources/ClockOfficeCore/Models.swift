@@ -51,6 +51,8 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
     /// Claude went on working after its last words (tool calls followed): a question in them was answered some other
     /// way (a peer's relayed answer, T-49), so neither the reading nor a summary may turn it into a question again.
     public var movedOn: Bool = false
+    /// An open question dialog as Claude Code wrote it (JSON), with all its questions and answers.
+    public var dialog: Data?
 
     public init(id: String, tool: String, pid: Int32, cwd: String, project: String, title: String,
                 state: SessionState, since: Date, certain: Bool = false, waitingFor: String? = nil,

@@ -15,10 +15,16 @@ public enum ClaudeHooks {
     /// error reply, so only a decision this app wrote can ever reach Claude Code; with the app closed it fails at once
     /// and the terminal's dialog decides, as without the hook.
     static func permissionCommand(_ e: Edition) -> String {
-        "curl -s -f -m \(permissionWait) -H '\(marker)' -H 'content-type: application/json' --data-binary @- http://127.0.0.1:\(e.port)/permission || true"
+        // With the app closed the first try fails at once, and that is the end of it. A line that was open and broke
+        // (the app was restarted or updated while a question waited) is picked up again: such a question used to lose
+        // its answers on the phone (2026-12-14). It is tried for three minutes, while its session lives.
+        "s=$(date +%s); i=$(cat); n=0; while :; do r=$(printf '%s' \"$i\" | curl -s -f -m \(permissionWait) -H '\(marker)' -H \"x-clockoffice-since: $s\" -H 'content-type: application/json' --data-binary @- http://127.0.0.1:\(e.port)/permission); c=$?; "
+            + "[ $c -eq 0 ] && { printf '%s' \"$r\"; exit 0; }; case $c in 52|56|18) n=1;; 7) [ $n -gt 0 ] && n=$((n+1)) || exit 0;; *) exit 0;; esac; [ $n -lt 90 ] && kill -0 $PPID 2>/dev/null || exit 0; sleep 2; done"
     }
     /// Seconds the permission hook waits; Claude Code's own limit for it is set a little longer.
-    static let permissionWait = 590
+    /// Twelve hours: the user may be away and answer from their phone. Measured on 2.1.346 (2026-12-14): a request held
+    /// for two hours still took its answer, and the terminal's own dialog works all the while.
+    public static let permissionWait = 43_200
     /// A hook entry is this build's when it posts to this build's port. Two builds on one Mac each keep their own:
     /// told apart by the marker alone, switching the hooks on in one app took the other app's out.
     static func ours(_ command: String, _ e: Edition) -> Bool {
@@ -38,6 +44,15 @@ public enum ClaudeHooks {
             }
         }
         return has("PreToolUse", Self.command(edition)) && has("PermissionRequest", permissionCommand(edition))
+    }
+
+    /// Entries of this build are there, in the form of an earlier version.
+    public static func isOutdated(at url: URL = settingsURL, edition: Edition = .current) -> Bool {
+        guard !isInstalled(at: url, edition: edition), let data = try? Data(contentsOf: url.resolvingSymlinksInPath()),
+              let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let hooks = o["hooks"] as? [String: Any] else { return false }
+        return (hooks["PermissionRequest"] as? [Any] ?? []).contains { entry in
+            ((entry as? [String: Any])?["hooks"] as? [[String: Any]] ?? []).contains { ours($0["command"] as? String ?? "", edition) }
+        }
     }
 
     public enum Failure: LocalizedError, Equatable {

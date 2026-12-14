@@ -81,7 +81,9 @@ final class Store {
     @ObservationIgnored private let summarizer: Summarizer?
     @ObservationIgnored private let bridge = BridgeClient()
     @ObservationIgnored private let log: EventLog?
-    @ObservationIgnored private let server = SnapshotServer()
+    @ObservationIgnored private let server: SnapshotServer
+    /// The phone page (look only), behind its own door and passcode. Nil in test pictures.
+    @ObservationIgnored private(set) var phone: Phone?
     @ObservationIgnored private let work = DispatchQueue(label: "clockoffice.refresh", qos: .userInitiated)
     @ObservationIgnored private let summaryQueue = DispatchQueue(label: "clockoffice.summaries", qos: .utility)
     @ObservationIgnored private var summarizing: Set<String> = []
@@ -111,10 +113,18 @@ final class Store {
     /// The live store.
     init() {
         fixture = false
+        server = SnapshotServer()
         // Claude Code, and Codex beside it (read-only: see CodexSource).
         sources = [ClaudeCodeSource(inbox: server.inbox), CodexSource()]
         summarizer = Summarizer(directory: Self.supportDirectory)
         log = EventLog(directory: Self.supportDirectory)
+        phone = Phone(directory: Self.supportDirectory, sources: sources)
+    }
+
+    /// Tests only: live sessions from a source of their own, a door of their own, and nothing kept on disk.
+    init(sources: [SessionSource], server: SnapshotServer) {
+        fixture = false
+        self.sources = sources; self.server = server; summarizer = nil; log = nil
     }
 
     /// A fixed picture for test renders: nothing is read, nothing is sent.
@@ -123,6 +133,7 @@ final class Store {
         self.usage = usage
         self.models = models
         fixture = true
+        server = SnapshotServer()
         sources = []; summarizer = nil; log = nil
         self.sessions = sessions
         self.replyable = replyable.subtracting(stale)
@@ -199,7 +210,7 @@ final class Store {
     /// terminal: the answer goes back through Claude Code's own hook, so they work in any terminal.
     private func withPermissionChoices(_ s: Session) -> Session {
         guard s.tool == "Claude Code", s.state == .asking, s.waitingFor == "permission prompt",
-              let ask = server.permissions.ask(for: s.id), PermissionDesk.answerable(ask.toolName),
+              let ask = server.permissions.ask(for: s.id), PermissionDesk.answerable(ask.toolName), Self.isFor(ask, s),
               // Two requests open in one session (a subagent asking beside the main prompt): the words shown and the
               // request a click would answer could differ, so both are answered in the terminal.
               server.permissions.all().filter({ $0.sessionId == s.id }).count == 1 else { return s }
@@ -207,6 +218,39 @@ final class Store {
         s.options = [ReplyOption(label: "Allow", send: Self.allowMark + ask.id),
                      ReplyOption(label: "Deny", send: Self.denyMark + ask.id)]
         return s
+    }
+
+    /// What Claude Code says a session waits for while this tool's dialog is open (measured on 2.1.346, 2026-12-14).
+    nonisolated static func waits(for tool: String) -> String { tool == "AskUserQuestion" ? "input needed" : "permission prompt" }
+
+    /// Whether a held request is the one this session waits on now. The hook fires a moment before the session says it
+    /// waits; one from well before that belongs to a prompt that was answered meanwhile in its own window.
+    nonisolated static func isFor(_ ask: PermissionDesk.Ask, _ s: Session) -> Bool { ask.at >= s.since.addingTimeInterval(-15) }
+
+    /// The question dialog or plan a session is waiting on, when this app holds it. The windows leave those to the
+    /// session's own window; the phone, which has no window to go to, answers them through the hook.
+    private func heldDialog(_ s: Session) -> PermissionDesk.Ask? {
+        guard s.tool == "Claude Code", s.state == .asking, s.certain, let ask = server.permissions.ask(for: s.id),
+              !PermissionDesk.answerable(ask.toolName), s.waitingFor == Self.waits(for: ask.toolName), Self.isFor(ask, s),
+              server.permissions.all().filter({ $0.sessionId == s.id }).count == 1 else { return nil }
+        return ask
+    }
+
+    /// Hands a held dialog its answer, if the session still waits on it. The same checks as `decide`.
+    private func settle(_ shown: Session, _ ask: PermissionDesk.Ask, _ answer: Data, label: String, done: @escaping (Bool) -> Void) {
+        let sources = sources
+        Task {
+            let fresh = await Task.detached { Session.unique(sources.flatMap { $0.sessions() }).first { $0.id == shown.id } }.value
+            if fresh?.state == .asking, fresh?.waitingFor == shown.waitingFor, Reply.stillCurrent(shown: shown, fresh: fresh), self.server.permissions.settle(ask.id, answer) {
+                self.markSent(shown, label, words: label, files: [], typed: false)
+                self.log?.write("decided", session: shown, extra: ["waited_s": Int(Date().timeIntervalSince(shown.since)), "from": "phone"])
+                done(true)
+            } else {
+                self.fail(shown, "Not sent: it was already answered in its own window.")
+                done(false)
+            }
+            self.refresh()
+        }
     }
 
     /// Allow and Deny are on offer for this session.
@@ -323,7 +367,7 @@ final class Store {
 
     /// Quitting: the widget's data address closes first, so a widget that refreshes now learns the app is gone
     /// instead of reading the last picture again.
-    func stopServing() { server.stop() }
+    func stopServing() { server.stop(); phone?.stop() }
 
     // MARK: The local door
 
@@ -365,6 +409,13 @@ final class Store {
         server.usage.onChange = { [weak self] in
             DispatchQueue.main.async { self?.takeUsage() }
         }
+        // The user let the phone answer, which needs these entries: an earlier version's are brought up to date.
+        if phone?.answering == true, ClaudeHooks.isOutdated() { try? ClaudeHooks.set(true, backups: Self.supportDirectory.appendingPathComponent("settings-backups")) }
+        phone?.onAct { [weak self] what, told in
+            guard let self else { told("ClockOffice is closing."); return }
+            self.fromPhone(what, told)
+        }
+        if let phone { if phone.wanted { phone.start() } else { phone.takeBack() } }
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
@@ -445,8 +496,8 @@ final class Store {
         // A permission request from a session this app does not list (a script's run, a helper) or that is not
         // waiting on a permission prompt is let go of after a few seconds: its terminal, or Claude Code's own rule,
         // decides as if the hook were not there. Held, it would stall that run for ten minutes.
-        for ask in server.permissions.all() where now.timeIntervalSince(ask.at) > 8
-            && !visible.contains(where: { $0.id == ask.sessionId && $0.waitingFor == "permission prompt" }) {
+        for ask in server.permissions.all() where now.timeIntervalSince(ask.arrived) > 8
+            && !visible.contains(where: { $0.id == ask.sessionId && $0.waitingFor == Self.waits(for: ask.toolName) && Self.isFor(ask, $0) }) {
             server.permissions.letGo(ask.id)
         }
         // A reply has landed once the session moved on from the state the user answered. One that got no reaction in
@@ -518,6 +569,7 @@ final class Store {
         }, now: now, answerable: replyable, runSecret: widgetSecret,
                                  limited: outOfLimit, usage: usage)
         server.update(snap)
+        showPhone()
         if snap.asking != lastSnapshot?.asking || snap.working != lastSnapshot?.working || snap.done != lastSnapshot?.done
             || snap.limited != lastSnapshot?.limited || snap.usageLine != lastSnapshot?.usageLine {
             lastSnapshot = snap
@@ -526,7 +578,7 @@ final class Store {
         // Asking the editors costs them a process lookup each time, so: when the set of sessions changes, and
         // otherwise only while the user is looking (a surface is open), at most every 15 seconds.
         let ids = Set(visible.map(\.id))
-        if ids != checkedIds || (watching > 0 && now.timeIntervalSince(lastReplyCheck) > 15) {
+        if ids != checkedIds || ((watching > 0 || phone?.gate.isOpen == true) && now.timeIntervalSince(lastReplyCheck) > 15) {
             checkedIds = ids; lastReplyCheck = now; checkReplyRoutes(visible)
         }
     }
@@ -552,7 +604,7 @@ final class Store {
             // A newer check started while this one was asking: its answer is the one that counts.
             guard mine == self.replyCheck else { return }
             let stale = Set(old.map(\.id)), windows = ReloadHint.windows(old)
-            if ok != self.replyable { self.replyable = ok }
+            if ok != self.replyable { self.replyable = ok; self.showPhone() }
             if stale != self.stale { self.stale = stale }
             if windows != self.staleWindows { self.staleWindows = windows }
         }
@@ -737,6 +789,95 @@ final class Store {
         // An answer still waiting out its undo time in the app makes way: one question, one answer.
         undo(id)
         send(s, text: s.options[n].send, withAttachments: false, done: done)
+    }
+
+    // MARK: The phone
+
+    /// What the phone shows and may do, from the same facts as the windows.
+    func showPhone() {
+        guard let phone else { return }
+        var choices: [String: PhoneChoice] = [:]
+        let list = sessions.map { s -> Session in
+            // Answered a moment ago: it is on its way, not asking any more.
+            guard !isSent(s) else {
+                var moving = s; moving.state = .working; moving.options = []
+                choices[s.id] = PhoneChoice(canType: canReply(s))
+                return moving
+            }
+            choices[s.id] = phoneChoice(s)
+            return s
+        }
+        phone.update(list, choices: choices, limited: outOfLimit)
+        phone.tell(asking)
+    }
+
+    func phoneChoice(_ s: Session) -> PhoneChoice {
+        if closing[s.id] != nil { return PhoneChoice(why: "This session is being closed.") }
+        if canDecide(s), let ask = server.permissions.ask(for: s.id), s.options.contains(where: { $0.send == Self.allowMark + ask.id }) {
+            return PhoneChoice(ask: PhoneAsk(ask, folder: s.cwd))
+        }
+        if let ask = heldDialog(s) { return PhoneChoice(ask: PhoneAsk(ask, folder: s.cwd)) }
+        // Not held (ClockOffice was not there when it came up): its answers can still be read.
+        if s.state == .asking, s.certain, let d = s.dialog, !(canReply(s) && !s.options.isEmpty) {
+            return PhoneChoice(why: "ClockOffice wasn't running when this came up, so this one can only be answered on your Mac.", ask: PhoneAsk(toRead: d, session: s.id, folder: s.cwd))
+        }
+        if s.waitingFor == "permission prompt", s.state == .asking { return PhoneChoice(why: "Allow or deny this one on your Mac.") }
+        guard canReply(s) else {
+            let link = s.remoteURL.flatMap { $0.scheme == "https" && $0.host == "claude.ai" ? $0.absoluteString : nil }
+            let here = host(of: s) == "Claude" ? "This session runs in the Claude app, so ClockOffice can't type into it. Its questions, plans and permissions can be answered here."
+                : "ClockOffice can't type into this session. Its questions, plans and permissions can be answered here."
+            return PhoneChoice(why: s.tool == "Claude Code" ? here : "A \(s.tool) session can't be answered from here.", link: link)
+        }
+        if s.certain { return s.options.isEmpty ? PhoneChoice(why: "Pick an answer in its own window on your Mac.") : PhoneChoice() }
+        return PhoneChoice(canType: true)
+    }
+
+    /// Carries out what the phone asked, by the rules of the windows: the question must be the one the user saw, an
+    /// Allow goes only to the request they read, and words only into that session's own terminal.
+    func fromPhone(_ what: PhoneAct, _ told: @escaping @Sendable (String?) -> Void) {
+        guard phone?.answering != false else { told(PhoneDoor.off); return }
+        let id: String
+        switch what { case let .reply(s, _, _, _, _), let .option(s, _, _), let .decide(s, _, _), let .answers(s, _, _, _), let .feedback(s, _, _): id = s }
+        guard let s = session(id) else { told("Not sent: this session has ended."); return }
+        guard !isSent(s) || s.state != .asking, !sending.contains(id) else { told("Not sent: an answer is already on its way."); return }
+        let moved = "Not sent: this session moved on while you were answering."
+        let finish: (Bool) -> Void = { ok in told(ok ? nil : self.error(s) ?? "Not sent. Try again.") }
+        let choice = phoneChoice(s)
+        switch what {
+        case let .reply(_, mark, asking, text, files):
+            guard choice.canType else { told(choice.why ?? "This one needs one of its own answers."); return }
+            guard asking == (s.state == .asking), !asking || Snapshot.mark(s.stamp) == mark else { told(moved); return }
+            let words = Reply.clean(text), message = Reply.compose(text: words, files: files)
+            if let problem = words.isEmpty && !files.isEmpty ? Reply.problem(message) : Reply.problem(words) ?? Reply.problem(message) { told("Not sent: " + problem); return }
+            undo(id); clearError(id)
+            send(s, text: message, withAttachments: false, afterUndo: true, shownAs: words.isEmpty ? "\(files.count) file\(files.count == 1 ? "" : "s")" : words, done: finish)
+        case let .option(_, mark, n):
+            guard choice.why == nil, choice.ask == nil, s.state == .asking, n < s.options.count, Snapshot.mark(s.stamp) == mark else { told(moved); return }
+            undo(id); clearError(id)
+            send(s, text: s.options[n].send, withAttachments: false, afterUndo: true, shownAs: s.options[n].label, done: finish)
+        case let .answers(_, ask, picks, words):
+            guard let held = heldDialog(s), held.id == ask, held.toolName == "AskUserQuestion", choice.ask?.whole == true else { told(moved); return }
+            let said = words.map(Reply.clean)
+            guard said.allSatisfy({ $0.utf16.count <= 2000 }), let answer = PermissionDesk.answers(held.input, picks: picks, words: said) else { told("Not sent: every question needs an answer."); return }
+            undo(id); clearError(id)
+            settle(s, held, answer, label: "answered", done: finish)
+        case let .feedback(_, ask, text):
+            guard let held = heldDialog(s), held.id == ask, held.toolName == "ExitPlanMode" else { told(moved); return }
+            let words = Reply.clean(text)
+            guard !words.isEmpty, words.utf16.count <= 2000 else { told("Not sent: " + (Reply.problem(words) ?? "there is nothing to send.")); return }
+            undo(id); clearError(id)
+            settle(s, held, PermissionDesk.feedback(words), label: words, done: finish)
+        case let .decide(_, ask, allow) where heldDialog(s)?.id == ask:
+            guard let held = heldDialog(s), held.toolName == "ExitPlanMode", !allow || choice.ask?.whole == true,
+                  let answer = allow ? PermissionDesk.approval(held.input) : PermissionDesk.decision(allow: false) else { told(moved); return }
+            undo(id); clearError(id)
+            settle(s, held, answer, label: allow ? "Approve" : "Not approved", done: finish)
+        case let .decide(_, ask, allow):
+            guard let now = choice.ask, now.id == ask, !allow || now.whole,
+                  let option = s.options.first(where: { $0.send == (allow ? Self.allowMark : Self.denyMark) + ask }) else { told(moved); return }
+            undo(id); clearError(id)
+            decide(s, option, done: finish)
+        }
     }
 
     // MARK: Closing a session

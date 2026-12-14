@@ -154,6 +154,7 @@ public final class ClaudeCodeSource: SessionSource, @unchecked Sendable {
         if toolName == "AskUserQuestion",
            let questions = input["questions"]?.array, let first = questions.first?.object, let q = first["question"]?.string {
             s.question = Redactor.redact(q)
+            s.dialog = try? JSONSerialization.data(withJSONObject: input.mapValues(\.plain), options: [.sortedKeys])
             if questions.count > 1 {
                 // Several questions in one dialog are answered one after another in its window.
                 s.question = "\(questions.count) questions, starting with: " + (s.question ?? "")
