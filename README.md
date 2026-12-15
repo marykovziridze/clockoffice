@@ -8,13 +8,14 @@ A coding agent stops to ask you something, and you are looking at another window
 
 ClockOffice is a small Mac app for people who run several Claude Code sessions at once. It sits in the menu bar, so it is on screen whichever app you are working in, and it shows one number: how many sessions are waiting for you. Click it and you see every session, which one is waiting and what it asks, and you answer on the spot, with one click on a suggested answer or with a reply you type.
 
-A notification tells you that something is waiting and is gone a moment later. ClockOffice sends no notifications: the number stays in the menu bar until you have answered, and the list shows the question itself.
+A notification tells you that something is waiting and is gone a moment later. ClockOffice sends none on your Mac: the number stays in the menu bar until you have answered, and the list shows the question itself.
 
 | | Where it stands today |
 |---|---|
 | Replying from the app | when Claude Code runs in VS Code or an editor built on it |
 | Terminal, iTerm, tmux | you see the question and jump to its window |
 | Permission prompts | Allow and Deny from the app, once "Show the words of Claude Code dialogs" is switched on |
+| On your iPhone | read and answer your sessions, once you [set it up](docs/phone-setup.md); off by default |
 | Version | 0.1.0, built on your Mac with one script, used on one Mac so far |
 
 ## How it differs
@@ -37,7 +38,8 @@ I didn't find one that lists every waiting session with how long it has waited a
 - The question itself, and how long it has waited. No more opening five windows to find the one that stopped.
 - An answer from the menu bar. One click when the question offers choices, a reply box when it does not.
 - Your plan usage at the foot of the list, if you switch it on.
-- It runs on your Mac only. No account, no telemetry.
+- The same list on your iPhone, if you [set it up](docs/phone-setup.md).
+- It runs on your Mac. No server, no telemetry. Only the phone page needs an account, with Tailscale.
 
 <img src="mac/docs/demo.gif" width="442" alt="A seven-second recording of the ClockOffice dropdown. Two sessions are waiting. A click on the suggested answer &quot;yes&quot; answers the first, a typed reply answers the second, and the number next to the clock in the menu bar goes from 2 to 1 to none.">
 
@@ -76,15 +78,15 @@ There is no download to double-click. I don't sign the app with an Apple develop
 
 To reply from the app, right-click the icon in the menu bar and choose "Set up replying in …". That installs a small extension in the editor that hosts your sessions. Without it you still see every question and jump to its window in one click.
 
-Keyboard shortcuts and the widget: [mac/README.md](mac/README.md).
+On your iPhone: [docs/phone-setup.md](docs/phone-setup.md). Keyboard shortcuts and the widget: [mac/README.md](mac/README.md).
 
 ## What it does on your machine
 
 - It reads Claude Code's own session files in `~/.claude/` to know which sessions exist and what each is doing.
-- If you use Codex, it reads Codex's conversation files in `~/.codex/sessions/` the same way. It writes nothing there, changes no Codex setting, and what it reads stays on your Mac.
+- If you use Codex, it reads Codex's conversation files in `~/.codex/sessions/` the same way. It writes nothing there, changes no Codex setting, and what it reads stays on your Mac, or goes to your own phone with the phone page on.
 - On by default: for an idle session it asks a small model, through your own Claude Code and inside your own plan, whether the last message ends on a question, and to write the one-line summary. About 2,000 tokens per message. Only Claude Code text goes there; a Codex conversation is never sent. Switch it off in the menu ("Summaries in plain words") and fixed wording rules do the job.
 - Off by default: "Show the words of Claude Code dialogs" and "Show usage and model" each add an entry to `~/.claude/settings.json` and keep a backup.
-- It listens on `127.0.0.1` only (port 47863), for its own widget and those optional entries.
+- It listens on `127.0.0.1` only (port 47863), for its own widget and those optional entries. With the phone page on (off by default), also on this Mac's address in your own Tailscale network.
 - The editor extension types your reply, plus one Enter, into that session's own terminal. Never into whichever terminal happens to be active.
 - Close the app and your sessions behave exactly as they did without it.
 

@@ -40,7 +40,7 @@ and takes you to the right window. Plus a desktop widget and a full window.
   dialog), or if it starts with a character Claude Code reads as a command: `/` `!` `#` `@` `&` `?`.
 
 ## Phone page (off by default)
-Your sessions on your iPhone: who is waiting, the conversations, and answering them.
+Your sessions on your iPhone: who is waiting, the conversations, and answering them. Step by step: [docs/phone-setup.md](../docs/phone-setup.md).
 - Needs [Tailscale](https://tailscale.com) on the Mac and the phone, both signed in to the same account.
 - Right-click the icon in the menu bar → "Phone page" → "Turn on…", and choose a passcode. A QR code then opens the
   steps on the phone: it installs the page's own certificate, so the phone recognises your Mac, and adds the page to the
