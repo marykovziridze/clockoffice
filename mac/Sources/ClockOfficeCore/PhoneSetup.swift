@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 
@@ -8,12 +9,16 @@ import Network
 /// Tailscale address only and to the user's own devices, so Tailscale vouches for the way there. Should the phone's
 /// Tailscale be off on a network somebody else runs, that network could hand over a profile of its own; so the profile
 /// carries a number in its name that is shown on this Mac only, and the user compares the two before installing.
+/// An Android phone takes the bare certificate instead, which has no name to carry a number: there the user compares the
+/// start of its fingerprint, which Android shows once it is installed.
 public final class PhoneSetup: @unchecked Sendable {
     /// What the profile's name ends in on the phone.
     public let number: String
+    /// The start of the certificate's SHA-256 fingerprint, as Android shows it ("AB 12 CD 34").
+    public let fingerprint: String
     public let address: String
-    private let page: String
-    private let profile: Data
+    private let page: String, android: String
+    private let profile: Data, root: Data
     private let lock = NSLock()
     private var listener: NWListener?
     private var line: PhoneLine?
@@ -24,7 +29,10 @@ public final class PhoneSetup: @unchecked Sendable {
         guard let root = cert.root, let host = cert.host else { throw Tailnet.Problem("The phone page has no certificate yet.") }
         number = String(format: "%04d", Int.random(in: 0...9999))
         profile = try PhoneCert.profile(root: root, host: host, name: "ClockOffice \(number)")
+        self.root = root
+        fingerprint = Self.fingerprint(root)
         page = PhonePage.setup(open: open)
+        android = PhonePage.setupAndroid(open: open)
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         let l = try NWListener(using: params)
@@ -46,10 +54,13 @@ public final class PhoneSetup: @unchecked Sendable {
         w?.close(); l?.cancel()
     }
 
+    static func fingerprint(_ der: Data) -> String { SHA256.hash(data: der).prefix(4).map { String(format: "%02X", $0) }.joined(separator: " ") }
+
     func answer(_ r: PhoneDoor.Request) -> PhoneDoor.Response {
         guard r.method == "GET" else { return .init(404) }
         switch r.path {
-        case "/": return .init(200, "text/html; charset=utf-8", Data(page.utf8))
+        case "/": return .init(200, "text/html; charset=utf-8", Data((r.headers["user-agent"]?.contains("Android") == true ? android : page).utf8))
+        case "/ClockOffice.crt": return .init(200, "application/x-x509-ca-cert", root, headers: [("Content-Disposition", "attachment; filename=\"ClockOffice.crt\"")])
         case "/app.css": return .init(200, "text/css; charset=utf-8", Data((PhonePage.css + PhonePage.setupCss).utf8))
         case "/ClockOffice.mobileconfig": return .init(200, "application/x-apple-aspen-config", profile)
         default: return .init(404)
@@ -129,6 +140,40 @@ extension PhonePage {
     <div class="see" role="img" aria-label="Share"><span>Share</span></div>
     <div class="see" role="img" aria-label="Add to Home Screen"><span>Add to Home Screen</span></div>
     <p class="path">Not there? Tap View More first.</p><a class="go" href="\#(open)">Open ClockOffice</a></li>
+    </ol>
+    </main>
+    </body>
+    </html>
+    """# }
+
+    /// The same four steps on Android: the bare certificate, installed from Settings, then checked by its fingerprint.
+    static func setupAndroid(open: String) -> String { #"""
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Set up ClockOffice</title>
+    <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+    <main class="setup">
+    <h1>Set up ClockOffice</h1>
+    <ol>
+    <li><p><strong>Get the file</strong></p><p>It lands in Downloads.</p><a class="go" href="/ClockOffice.crt">Get the file</a></li>
+    <li><p><strong>Install it</strong></p>
+    <p>Open <strong>Settings</strong> and search for:</p>
+    <div class="see" role="img" aria-label="CA certificate"><span>CA certificate</span><i></i></div>
+    <p>Tap Install anyway, then pick <strong>ClockOffice.crt</strong> from Downloads.</p>
+    <p class="path">Not found? Security &amp; privacy › More security settings › Encryption &amp; credentials › Install a certificate › CA certificate.</p></li>
+    <li><p><strong>Check it</strong></p>
+    <p>In Encryption &amp; credentials, tap Trusted credentials, then User, then:</p>
+    <div class="see" role="img" aria-label="ClockOffice on this Mac"><span>ClockOffice on this Mac</span><i></i></div>
+    <p>Its SHA-256 fingerprint must start with the numbers on your Mac. If not, tap Remove.</p></li>
+    <li><p><strong>Put it on your Home screen</strong></p>
+    <p>Tap the button below. On the page that opens, tap Chrome's menu ⋮, then:</p>
+    <div class="see" role="img" aria-label="Add to Home screen"><span>Add to Home screen</span></div>
+    <p class="path">Or Install app, if Chrome offers that.</p><a class="go" href="\#(open)">Open ClockOffice</a></li>
     </ol>
     </main>
     </body>

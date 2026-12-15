@@ -13,8 +13,8 @@ final class PhoneSetupWindow: NSObject, NSWindowDelegate {
     func show(_ setup: PhoneSetup) {
         close()
         self.setup = setup
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 470), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        w.title = "Set up your iPhone"
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 560), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        w.title = "Set up your phone"
         w.isReleasedWhenClosed = false
         w.delegate = self
         window = w
@@ -31,7 +31,7 @@ final class PhoneSetupWindow: NSObject, NSWindowDelegate {
 
     private func draw(done: Bool) {
         guard let window, let setup else { return }
-        window.contentView = NSHostingView(rootView: Themed { PhoneSetupView(code: Self.code(setup.address), number: setup.number, done: done) { [weak self] in self?.close() } })
+        window.contentView = NSHostingView(rootView: Themed { PhoneSetupView(code: Self.code(setup.address), number: setup.number, fingerprint: setup.fingerprint, done: done) { [weak self] in self?.close() } })
     }
 
     func close() { window?.close() }
@@ -52,6 +52,7 @@ final class PhoneSetupWindow: NSObject, NSWindowDelegate {
 struct PhoneSetupView: View {
     let code: NSImage?
     let number: String
+    let fingerprint: String
     let done: Bool
     let close: () -> Void
     @Environment(\.theme) private var theme
@@ -61,13 +62,13 @@ struct PhoneSetupView: View {
             if done {
                 Spacer()
                 DialView(.faded, size: 72)
-                Text("Your iPhone is set up").font(.system(size: 20, weight: .bold)).padding(.top, 22)
-                Text("Add the page to its Home Screen: Share, then Add to Home Screen.")
+                Text("Your phone is set up").font(.system(size: 20, weight: .bold)).padding(.top, 22)
+                Text("Add the page to its Home Screen: on an iPhone Share, Add to Home Screen; on Android Chrome's menu, Add to Home screen.")
                     .font(Theme.body).foregroundStyle(theme.sub).multilineTextAlignment(.center).padding(.top, 6)
                 Spacer()
                 Button("Done", action: close).keyboardShortcut(.defaultAction)
             } else {
-                Text("Scan with your iPhone’s camera").font(.system(size: 17, weight: .semibold))
+                Text("Scan with your phone’s camera").font(.system(size: 17, weight: .semibold))
                 Text("Tailscale has to be on").font(Theme.body).foregroundStyle(theme.sub).padding(.top, 2)
                 if let code {
                     // Always dark on white: a camera reads it that way in either appearance.
@@ -75,15 +76,18 @@ struct PhoneSetupView: View {
                         .background(Color.white, in: RoundedRectangle(cornerRadius: 8)).padding(.vertical, 20)
                         .accessibilityLabel("QR code that opens the setup page")
                 }
-                Text("Your iPhone shows the steps. Before you install, its number must be").font(Theme.body).foregroundStyle(theme.sub)
+                Text("iPhone: before you install, its number must be").font(Theme.body).foregroundStyle(theme.sub)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 Text(number).font(.system(size: 34, weight: .semibold).monospacedDigit()).padding(.top, 4)
                     .accessibilityLabel(number.map(String.init).joined(separator: " "))
+                Text("Android: its fingerprint must start with").font(Theme.body).foregroundStyle(theme.sub)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
+                Text(fingerprint).font(.system(size: 22, weight: .semibold).monospaced()).padding(.top, 4)
             }
         }
         .foregroundStyle(theme.ink)
         .padding(28)
-        .frame(width: 360, height: 470)
+        .frame(width: 360, height: 560)
         .background(theme.panel)
     }
 }

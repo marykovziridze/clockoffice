@@ -1,10 +1,11 @@
 import CryptoKit
 import Foundation
 
-/// Tells the phone that a session needs the user, also while the page is closed (Web Push, through Apple's service).
+/// Tells the phone that a session needs the user, also while the page is closed (Web Push, through Apple's service on an
+/// iPhone, Google's on Android, Mozilla's for Firefox).
 ///
-/// The message is empty. Apple learns that this Mac nudged that phone, and when; not which session, what about, or how
-/// many. The phone's own page, already on it, writes the words (`PhonePage.worker`).
+/// The message is empty. The push service learns that this Mac nudged that phone, and when; not which session, what
+/// about, or how many. The phone's own page, already on it, writes the words (`PhonePage.worker`).
 public final class PhonePush: @unchecked Sendable {
     struct Record: Codable { var key: Data; var phones: [String] }
     static let limit = 5
@@ -25,10 +26,11 @@ public final class PhonePush: @unchecked Sendable {
         func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest: URLRequest) async -> URLRequest? { nil }
     }
 
-    /// The address the phone gave is one the Mac will call by itself, so only Apple's own push service is taken.
+    /// The address the phone gave is one the Mac will call by itself, so only the phones' own push services are taken.
     static func allowed(_ endpoint: String) -> URL? {
         guard endpoint.utf8.count <= 1000, let c = URLComponents(string: endpoint), c.scheme == "https", c.user == nil, c.password == nil, c.port == nil,
-              let host = c.host?.lowercased(), host == "web.push.apple.com" || host.hasSuffix(".push.apple.com"), c.path.count > 1 else { return nil }
+              let host = c.host?.lowercased(), host == "web.push.apple.com" || host.hasSuffix(".push.apple.com") || host == "fcm.googleapis.com" || host == "updates.push.services.mozilla.com",
+              c.path.count > 1 else { return nil }
         return c.url
     }
 

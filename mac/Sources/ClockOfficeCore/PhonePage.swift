@@ -291,7 +291,7 @@ enum PhonePage {
           return;
         }
         const dots = el("div", "dots"), keys = el("div", "keys"), onHome = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
-        const page = el("div", "door", dial("plain"), say, dots, keys, onHome ? null : el("small", "", "For an icon: Safari’s menu, Share, Add to Home Screen"));
+        const page = el("div", "door", dial("plain"), say, dots, keys, onHome ? null : el("small", "", /Android/.test(navigator.userAgent) ? "For an icon: Chrome’s menu ⋮, Add to Home screen" : "For an icon: Safari’s menu, Share, Add to Home Screen"));
         dots.setAttribute("aria-hidden", "true");
         const key = (cls, label, what, name) => button(cls, name, () => press(what), label);
         for (const n of "123456789") keys.append(key("n", n, n));

@@ -392,6 +392,11 @@ private let allowBody = #"{"id":"s1","ask":"ask-1","allow":true}"#
     let profile = get(48_871, "/ClockOffice.mobileconfig").stdout
     #expect(profile.hasSuffix("200 application/x-apple-aspen-config")); #expect(profile.contains("<string>ClockOffice \(mine.number)</string>"))
     #expect(!profile.contains("PRIVATE"))
+    // Android: its own steps, and the bare certificate, compared by the start of its fingerprint.
+    let android = Shell.run("/usr/bin/curl", ["-s", "-m", "4", "-A", "Mozilla/5.0 (Linux; Android 15; Pixel 8) Chrome/131.0 Mobile", "http://127.0.0.1:48871/"]).stdout
+    #expect(android.contains("/ClockOffice.crt") && android.contains("CA certificate") && !android.contains("mobileconfig") && !android.contains(mine.fingerprint))
+    let crt = Shell.run("/usr/bin/curl", ["-s", "-m", "4", "-o", "/dev/null", "-w", "%{http_code} %{content_type} %{size_download}", "http://127.0.0.1:48871/ClockOffice.crt"]).stdout
+    #expect(crt == "200 application/x-x509-ca-cert \(cert.root!.count)"); #expect(mine.fingerprint == PhoneSetup.fingerprint(cert.root!) && mine.fingerprint.count == 11)
     for p in ["/page.p12", "/../page.p12", "/api/sessions", "/api/state", "/app.js"] { #expect(get(48_871, p).stdout.contains("404"), "\(p)") }
     mine.stop()
     #expect(get(48_871, "/").status != 0)

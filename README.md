@@ -15,7 +15,7 @@ A notification tells you that something is waiting and is gone a moment later. C
 | Replying from the app | when Claude Code runs in VS Code or an editor built on it |
 | Terminal, iTerm, tmux | you see the question and jump to its window |
 | Permission prompts | Allow and Deny from the app, once "Show the words of Claude Code dialogs" is switched on |
-| On your iPhone | read and answer your sessions, once you [set it up](docs/phone-setup.md); off by default |
+| On your phone | iPhone or Android: read and answer your sessions, once you [set it up](docs/phone-setup.md); off by default |
 | Version | 0.1.0, built on your Mac with one script, used on one Mac so far |
 
 ## How it differs
@@ -38,7 +38,7 @@ I didn't find one that lists every waiting session with how long it has waited a
 - The question itself, and how long it has waited. No more opening five windows to find the one that stopped.
 - An answer from the menu bar. One click when the question offers choices, a reply box when it does not.
 - Your plan usage at the foot of the list, if you switch it on.
-- The same list on your iPhone, if you [set it up](docs/phone-setup.md).
+- The same list on your iPhone or Android phone, if you [set it up](docs/phone-setup.md).
 - It runs on your Mac. No server, no telemetry. Only the phone page needs an account, with Tailscale.
 
 <img src="mac/docs/demo.gif" width="442" alt="A seven-second recording of the ClockOffice dropdown. Two sessions are waiting. A click on the suggested answer &quot;yes&quot; answers the first, a typed reply answers the second, and the number next to the clock in the menu bar goes from 2 to 1 to none.">
@@ -78,7 +78,7 @@ There is no download to double-click. I don't sign the app with an Apple develop
 
 To reply from the app, right-click the icon in the menu bar and choose "Set up replying in …". That installs a small extension in the editor that hosts your sessions. Without it you still see every question and jump to its window in one click.
 
-On your iPhone: [docs/phone-setup.md](docs/phone-setup.md). Keyboard shortcuts and the widget: [mac/README.md](mac/README.md).
+On your phone: [docs/phone-setup.md](docs/phone-setup.md). Keyboard shortcuts and the widget: [mac/README.md](mac/README.md).
 
 ## What it does on your machine
 

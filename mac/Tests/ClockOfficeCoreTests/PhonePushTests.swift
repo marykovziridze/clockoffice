@@ -21,7 +21,8 @@ private func plain64(_ s: Substring) -> Data { var t = s.replacingOccurrences(of
                 "https://web.push.apple.com:8443/a", "https://127.0.0.1:47863/permission", "https://web.push.apple.com", "https://web.push.apple.com/", "file:///etc/passwd", "https://web.push.apple.com/" + String(repeating: "a", count: 1000)] {
         #expect(PhonePush.allowed(bad) == nil, "\(bad.prefix(60))"); #expect(!PhonePush(file: file()).add(bad))
     }
-    #expect(PhonePush.allowed(phone) != nil)
+    for bad in ["https://fcm.googleapis.com.evil.example/a", "https://evilfcm.googleapis.com/a", "https://fcm.googleapis.com/", "http://fcm.googleapis.com/fcm/send/a"] { #expect(PhonePush.allowed(bad) == nil, "\(bad)") }
+    for good in [phone, "https://fcm.googleapis.com/fcm/send/dXk2:APA91b", "https://updates.push.services.mozilla.com/wpush/v2/gAAAA"] { #expect(PhonePush.allowed(good) != nil, "\(good)") }
 }
 
 @Test func aNudgeIsEmptyAndSignedByThisMac() async throws {
