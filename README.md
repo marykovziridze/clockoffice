@@ -2,7 +2,7 @@
 
 See which Claude Code session is waiting for you, and answer it from the Mac menu bar.
 
-<img src="docs/assets/menubar-dropdown.gif" width="560" alt="The top of a Mac screen. In the menu bar, next to the date, the ClockOffice icon with the number 1. A click on it drops down a list: one Claude Code session waits 51 minutes with the question &quot;Homepage is built. Put it on the preview link?&quot; and the answers yes and not yet; below it, sessions that are working and sessions that are done. A click on yes, the row says sent and the number goes.">
+<img src="docs/assets/menubar-dropdown.gif" width="747" alt="The top of a Mac screen. In the menu bar, next to the date, the ClockOffice icon with the number 1. A click on it drops down a list: one Claude Code session waits 51 minutes with the question &quot;Homepage is built. Put it on the preview link?&quot; and the answers yes and not yet; below it, sessions that are working and sessions that are done. A click on yes, the row says sent and the number goes.">
 
 A coding agent stops to ask you something, and you are looking at another window. In four weeks of my own Claude Code sessions about one question in ten was never answered, and the slowest tenth waited more than twelve minutes. I counted that from the saved transcripts of my sessions, 19 October to 16 November 2026.
 
@@ -15,7 +15,7 @@ A notification tells you that something is waiting and is gone a moment later. C
 | Replying from the app | when Claude Code runs in VS Code or an editor built on it |
 | Terminal, iTerm, tmux | you see the question and jump to its window |
 | Permission prompts | Allow and Deny from the app, once "Show the words of Claude Code dialogs" is switched on |
-| On your phone | iPhone, or Android (beta): read and answer your sessions, once you [set it up](docs/phone-setup.md); off by default |
+| On your phone | iPhone, or Android (beta), over your own Tailscale network: Allow, Deny, questions and plans in any session, the Claude app's included; typed messages to sessions in VS Code or an editor built on it. Off by default, [set it up](docs/phone-setup.md) |
 | Version | 0.1.0, built on your Mac with one script, used on one Mac so far |
 
 ## How it differs
@@ -38,10 +38,12 @@ I didn't find one that lists every waiting session with how long it has waited a
 - The question itself, and how long it has waited. No more opening five windows to find the one that stopped.
 - An answer from the menu bar. One click when the question offers choices, a reply box when it does not.
 - Your plan usage at the foot of the list, if you switch it on.
-- The same list on your iPhone or Android phone, if you [set it up](docs/phone-setup.md).
+- The same list on your iPhone or Android phone, if you [set it up](docs/phone-setup.md), and the answers too: no Remote Control needed, and no server in between. The page comes from your own Mac.
 - It runs on your Mac. No server, no telemetry. Only the phone page needs an account, with Tailscale.
 
 <img src="mac/docs/demo.gif" width="442" alt="A seven-second recording of the ClockOffice dropdown. Two sessions are waiting. A click on the suggested answer &quot;yes&quot; answers the first, a typed reply answers the second, and the number next to the clock in the menu bar goes from 2 to 1 to none.">
+
+<img src="docs/assets/phone-answer.gif" width="720" alt="An eleven-second animation on a colourful desktop. Close up on a phone with the real ClockOffice page: a passcode unlocks it, the list says one session needs you, waiting 51 minutes, and a tap opens it: Claude asks to run npm run deploy:preview. The view pulls back to show a Mac beside the phone; a dashed line with a lock and the word Tailscale draws itself between them. A tap on Allow, then a dot travels along the line to the Mac, and the number 1 next to the clock in the Mac menu bar goes.">
 
 ## What the colours mean
 
