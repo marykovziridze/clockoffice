@@ -35,6 +35,8 @@ Scan the QR code with the phone's camera. The page that opens shows each step.
 
 ### Android
 
+Beta: tried on Android 15 in the emulator up to the page itself. The Home screen icon and notifications are not tried yet.
+
 1. **Get the file.** Tap Get the file. Chrome says it can't be downloaded securely: tap Keep. It lands in Downloads.
 2. **Install it.** Open Settings and search for **CA certificate**. Tap Install anyway and pick `ClockOffice.crt`. Not found? Security & privacy → More security settings → Encryption & credentials → Install a certificate → CA certificate. The names differ a little between makes.
 3. **Check it.** Search Settings for **Trusted credentials**, open it, tap User, then ClockOffice on this Mac. Its SHA-256 fingerprint must start with the one on your Mac (for example `B2:70:00:CE`). If not, tap Uninstall.

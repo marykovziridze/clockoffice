@@ -15,7 +15,7 @@ A notification tells you that something is waiting and is gone a moment later. C
 | Replying from the app | when Claude Code runs in VS Code or an editor built on it |
 | Terminal, iTerm, tmux | you see the question and jump to its window |
 | Permission prompts | Allow and Deny from the app, once "Show the words of Claude Code dialogs" is switched on |
-| On your phone | iPhone or Android: read and answer your sessions, once you [set it up](docs/phone-setup.md); off by default |
+| On your phone | iPhone, or Android (beta): read and answer your sessions, once you [set it up](docs/phone-setup.md); off by default |
 | Version | 0.1.0, built on your Mac with one script, used on one Mac so far |
 
 ## How it differs
