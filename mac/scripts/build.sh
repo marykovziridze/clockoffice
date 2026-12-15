@@ -81,9 +81,9 @@ SCHEME="clockoffice${SUFFIX:+-$SUFFIX}"
 APP="build/$APPFILE.app"
 APPEX="$APP/Contents/PlugIns/ClockOfficeWidget.appex"
 
-# The command-line tools of 1 Dec 2026 (macOS SDK 27.2) build SwiftUI's @State as a macro whose plugin they do not
-# ship, so the app no longer builds against that SDK without Xcode. When the build fails, it is tried once more against
-# the newest older SDK the tools still carry. CLOCKOFFICE_SDK="<path to an .sdk>" picks one outright.
+# The command-line tools of 1 Dec 2026 (macOS SDK 27.2) ship without the plugin for SwiftUI's own macros, such as @State.
+# The app avoids those (see Local in Views.swift). Should one slip in, the build fails without Xcode and is tried once
+# more against the newest older SDK the tools still carry. CLOCKOFFICE_SDK="<path to an .sdk>" picks one outright.
 if [ -n "${CLOCKOFFICE_SDK:-}" ]; then export SDKROOT="$CLOCKOFFICE_SDK"; fi
 if ! swift build -c release >build/swift-build.log 2>&1; then
   OLDER=""

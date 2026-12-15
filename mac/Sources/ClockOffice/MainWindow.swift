@@ -107,8 +107,8 @@ private struct WindowBody: View {
     @Environment(\.theme) private var theme
 
     /// The last picture of the session on show, kept for the moments it is missing from a read.
-    @State private var held: Session?
-    @State private var goneSince: Date?
+    @Local private var held: Session?
+    @Local private var goneSince: Date?
 
     /// The session the user picked (or the one first shown). A session that is missing from one read is not gone:
     /// its last picture stays up for ten seconds before the window moves on.
@@ -229,14 +229,14 @@ private struct ConversationPane: View {
     static let gutter: CGFloat = 40
     let session: Session
     /// How tall the conversation is now: taller than its room means it scrolls.
-    @State private var talk: CGFloat = 0
+    @Local private var talk: CGFloat = 0
     /// Whether it is taller than its room. Kept apart from the height and written only when it flips: with the
     /// messages built as they come into view the height changes while scrolling, and each change redrew the pane.
-    @State private var tall = false
+    @Local private var tall = false
     /// Scrolled up from the newest words by more than a screenful's part (macOS 15+).
-    @State private var away = false
+    @Local private var away = false
     /// Until when the view follows the conversation down as it grows: a few minutes after the user sent something.
-    @State private var following = Date.distantPast
+    @Local private var following = Date.distantPast
     private static let end = "conversation-end"
 
     private func toEnd(_ proxy: ScrollViewProxy) {

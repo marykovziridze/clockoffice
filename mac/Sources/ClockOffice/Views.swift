@@ -12,6 +12,10 @@ import ClockOfficeUI
 
 // MARK: Small parts
 
+/// SwiftUI's own @State is a macro since the macOS 27 SDK, and its plugin comes only with Xcode. Under another name it is
+/// the plain property wrapper, which builds with the command-line tools alone. Write @Local, never @State.
+typealias Local = SwiftUI.State
+
 /// Motion in one place. Short, eased out, and only where it explains something:
 /// where a view came from, that a press was heard, that a list grew.
 enum Motion {
@@ -62,7 +66,7 @@ struct LinkButton: View {
     let action: () -> Void
     @Environment(\.theme) private var theme
     @Environment(Store.self) private var store
-    @State private var hover = false
+    @Local private var hover = false
 
     init(_ title: String, quiet: Bool = false, key: String? = nil, tip: String? = nil, action: @escaping () -> Void) {
         self.title = title; self.quiet = quiet; self.key = key; self.tip = tip; self.action = action
@@ -222,7 +226,7 @@ struct ReplyBox: View {
     @Environment(\.theme) private var theme
     @Environment(SurfaceModel.self) private var surface
     @FocusState private var focused: Bool
-    @State private var targeted = false
+    @Local private var targeted = false
     @Environment(\.windowTakesDrops) private var windowTakesDrops
 
     private var draft: String { store.drafts[session.id] ?? "" }
@@ -384,7 +388,7 @@ struct AnswerPill: View {
     let action: () -> Void
     @Environment(\.theme) private var theme
     @Environment(Store.self) private var store
-    @State private var hover = false
+    @Local private var hover = false
 
     var body: some View {
         Button(action: action) {
@@ -832,7 +836,7 @@ struct DropsAttachments: ViewModifier {
     var radius: CGFloat = 12
     @Environment(Store.self) private var store
     @Environment(\.theme) private var theme
-    @State private var over = false
+    @Local private var over = false
 
     func body(content: Content) -> some View {
         content
@@ -855,13 +859,13 @@ struct QuestionRow: View {
     var sent: String? = nil
     let open: () -> Void
     /// How tall the answers and message box were, so the Sent state takes exactly their room.
-    @State private var answersHeight: CGFloat = 0
+    @Local private var answersHeight: CGFloat = 0
     /// The height while a one-click answer waited, and whether the answer that went out was one.
-    @State private var choiceHeight: CGFloat = 0
-    @State private var fromChoice = false
+    @Local private var choiceHeight: CGFloat = 0
+    @Local private var fromChoice = false
     /// A one-click answer has just left its wait and is being typed into the session.
-    @State private var holding = false
-    @State private var holdTurn = 0
+    @Local private var holding = false
+    @Local private var holdTurn = 0
 
     private var sentHeight: CGFloat? {
         let h = fromChoice && choiceHeight > 0 ? choiceHeight : answersHeight
@@ -880,7 +884,7 @@ struct QuestionRow: View {
     @Environment(Store.self) private var store
     @Environment(\.theme) private var theme
     @Environment(SurfaceModel.self) private var surface
-    @State private var hover = false
+    @Local private var hover = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1015,7 +1019,7 @@ struct QuietRow: View {
     let open: () -> Void
     @Environment(\.theme) private var theme
     @Environment(Store.self) private var store
-    @State private var hover = false
+    @Local private var hover = false
 
     var body: some View {
         let asks = session.state == .asking && sentText == nil
@@ -1170,7 +1174,7 @@ struct SessionList: View {
     /// no frame in which the card is gone before it comes back.
     private static let linger = 0.9
     /// Draws the list again when a card's moment is over.
-    @State private var tick = 0
+    @Local private var tick = 0
 
     private func lingering(_ s: Session, at now: Date) -> Bool {
         // Only a question's card stays: a message sent to a working or finished session showed up as a card for a
@@ -1479,8 +1483,8 @@ private struct AttachmentChip: View {
     let session: Session
     @Environment(Store.self) private var store
     @Environment(\.theme) private var theme
-    @State private var image: NSImage?
-    @State private var unreadable = false
+    @Local private var image: NSImage?
+    @Local private var unreadable = false
 
     private var name: String { (path as NSString).lastPathComponent }
     private var isPicture: Bool {
@@ -1581,7 +1585,7 @@ private struct Picture: View {
     let width: CGFloat
     @Environment(Store.self) private var store
     @Environment(\.theme) private var theme
-    @State private var image: NSImage?
+    @Local private var image: NSImage?
 
     var body: some View {
         Button { store.openLink(URL(fileURLWithPath: path), from: session) } label: {
@@ -1707,16 +1711,16 @@ struct ConversationView: View {
     var scrolls = false
     @Environment(Store.self) private var store
     @Environment(\.theme) private var theme
-    @State private var expanded = false
+    @Local private var expanded = false
     /// How many messages further back the user has asked to see.
-    @State private var extra = 0
+    @Local private var extra = 0
     /// Earlier messages the user clicked open in full.
-    @State private var opened: Set<String> = []
+    @Local private var opened: Set<String> = []
     /// Messages that have just been brought in above and are still fading in.
-    @State private var fresh: Set<String> = []
+    @Local private var fresh: Set<String> = []
     /// The session whose conversation is on screen and has loaded: from then on a new message comes in on a short
     /// rise and fade, as in common chat apps (it appeared in one frame). The first load of a conversation does not.
-    @State private var settled: String?
+    @Local private var settled: String?
     private func arm(_ empty: Bool) {
         guard !empty else { settled = nil; return }
         let id = session.id
@@ -1724,7 +1728,7 @@ struct ConversationView: View {
     }
     /// The first message on screen: it stays the first when newer ones come in below (they pushed it out, and the
     /// top of the conversation changed on every send). "Show earlier messages" still brings older ones in above.
-    @State private var top: String?
+    @Local private var top: String?
 
     private func shown(_ all: [Turn]) -> [Turn] {
         let base = Array(all.suffix(limit + extra))
@@ -1748,7 +1752,7 @@ struct ConversationView: View {
         Motion.reduced ? .opacity : .offset(y: 10).combined(with: .opacity)
     }
     /// The user asked for earlier messages and they are still being read: the message that was first on screen then.
-    @State private var waitingAbove: String?
+    @Local private var waitingAbove: String?
 
     private func key(_ turn: String) -> String { "turn-\(session.id)-\(turn)" }
     /// Where the message just sent shows, for a surface that brings it into view.
