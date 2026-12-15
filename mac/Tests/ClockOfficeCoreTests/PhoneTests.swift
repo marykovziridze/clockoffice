@@ -333,7 +333,7 @@ private let allowBody = #"{"id":"s1","ask":"ask-1","allow":true}"#
                "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", "POST / HTTP/1.1\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nabc",
                "POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n", "POST / HTTP/1.1\r\nContent-Length: 99999\r\n\r\n", "GET http://x/ HTTP/1.1\r\n\r\n",
                "DELETE / HTTP/1.1\r\n\r\n", "GET /\r\n\r\n", "GET / HTTP/1.1\r\nHost : a\r\n\r\n", "GET / HTTP/1.1\r\n: a\r\n\r\n",
-               "GET / HTTP/1.1\r\nX: " + String(repeating: "a", count: 20_000)]
+               "GET / HTTP/1.1\r\nX: " + String(repeating: "a", count: 70_000)]
     for b in bad { #expect(throws: PhoneDoor.Refused.self, "\(b.prefix(60))") { try parse(b) } }
     #expect(try parse("GET / HTTP/1.1\r\nHost: a\r\n") == nil)
     #expect(try parse("POST /x HTTP/1.1\r\nContent-Length: 4\r\n\r\nab") == nil)

@@ -95,41 +95,60 @@ private func web(_ u: String) -> LocalPage { .web(URL(string: u)!) }
     let cert = PhoneCert(folder: d.appendingPathComponent("cert")); try cert.make(host: me.host)
     final class May: @unchecked Sendable { var yes = false }
     let may = May(), pages = PhonePages(gate: gate) { may.yes }; defer { pages.stop() }
-    let at = try pages.start(me: me, port: 0, identity: try cert.identity()) { _ in true }
-    let root = "https://\(me.host):\(at)", jar = d.appendingPathComponent("jar").path
-    func get(_ url: String, _ more: [String] = []) -> (code: String, body: String) {
-        let o = Shell.run("/usr/bin/curl", ["-sk", "-m", "15", "--resolve", "\(me.host):\(at):127.0.0.1", "-w", "\n%{http_code}"] + more + [url], timeout: 20).stdout
+    try pages.start(me: me, identity: try cert.identity()) { _ in true }
+    let jar = d.appendingPathComponent("jar").path
+    var root = ""
+    func get(_ url: String, _ more: [String] = [], write: String = "%{http_code}") -> (code: String, body: String) {
+        let at = URLComponents(string: url)!.port!
+        let o = Shell.run("/usr/bin/curl", ["-sk", "-m", "15", "--resolve", "\(me.host):\(at):127.0.0.1", "-w", "\n" + write] + more + [url], timeout: 20).stdout
         let cut = o.range(of: "\n", options: .backwards)!; return (String(o[cut.upperBound...]), String(o[..<cut.lowerBound]))
     }
     func unlock() -> String { guard case .open(let t) = gate.unlock("482913") else { return "" }; return t }
+    /// The ticket for a page; `root` is then that page's own address.
+    func show(_ p: LocalPage, _ t: String) -> String { let a = pages.address(for: p, unlock: t)!; root = "https://\(me.host):\(URLComponents(string: a)!.port!)"; return a }
     let with = ["-b", jar, "-c", jar]
-    #expect(get(root + "/").code == "401"); #expect(get(root + "/__clockoffice/nope").code == "403")
 
-    let t = unlock(), a = pages.address(for: web("http://localhost:\(port)/in/index.html?q=1"), unlock: t)!
+    let t = unlock(), a = show(web("http://localhost:\(port)/in/index.html?q=1"), t)
+    #expect(get(root + "/").code == "401"); #expect(get(root + "/__clockoffice/nope").code == "403")
     let first = get(a, with + ["-L"]); #expect(first.code == "200" && first.body.count == 120_000)
     #expect(get(a, with).code == "403", "a ticket works once"); #expect(get(root + "/other").code == "401", "without its key")
     #expect(get(root + "/x", with + ["-H", "Host: evil.example"]).code == "403"); #expect(get(root + "/sw.js", with + ["-H", "Service-Worker: script"]).code == "404")
     let key = try String(contentsOfFile: jar, encoding: .utf8).split(separator: "\n").last!.split(separator: "\t").last!
     #expect(get(root + "/c", ["-H", "Cookie: __Host-clockoffice=secret; own=1; __Host-clockoffice-page=\(key)"]).code == "200")
     let send = ["-X", "POST", "--data", String(repeating: "x", count: 300_000), "-H", "Expect:"]
-    #expect(get(root + "/p", with + send + ["-H", "Origin: " + root]).code == "403", "answering is off"); may.yes = true
-    #expect(get(root + "/p", with + send + ["-H", "Origin: https://evil.example"]).code == "403"); #expect(get(root + "/p", with + send).code == "403")
+    // Refused ones small: a refusal before a big body is read ends in a reset, which curl reports as no answer.
+    let ask = ["-X", "POST", "--data", "x"]
+    #expect(get(root + "/p", with + ask + ["-H", "Origin: " + root]).code == "403", "answering is off"); may.yes = true
+    #expect(get(root + "/p", with + ask + ["-H", "Origin: https://evil.example"]).code == "403"); #expect(get(root + "/p", with + ask).code == "403")
     #expect(get(root + "/p", with + send + ["-H", "Origin: " + root]).code == "200")
+    // Only the page itself, or a tap that opens it: another page on the phone (the one before, at a port of its own) gets nothing.
+    #expect(get(root + "/c", with + ["-H", "Sec-Fetch-Site: same-site", "-H", "Sec-Fetch-Mode: cors", "-H", "Sec-Fetch-Dest: empty"]).code == "403")
+    #expect(get(root + "/c", with + ["-H", "Sec-Fetch-Site: cross-site", "-H", "Sec-Fetch-Mode: navigate", "-H", "Sec-Fetch-Dest: document"]).code == "403")
+    #expect(get(root + "/c", with + ["-H", "Sec-Fetch-Site: same-site", "-H", "Sec-Fetch-Mode: navigate", "-H", "Sec-Fetch-Dest: iframe"]).code == "403")
+    #expect(get(root + "/c", with + ["-H", "Sec-Fetch-Site: same-site", "-H", "Sec-Fetch-Mode: navigate", "-H", "Sec-Fetch-Dest: document"]).code == "200")
+    #expect(get(root + "/c", with + ["-H", "Sec-Fetch-Site: same-origin", "-H", "Sec-Fetch-Mode: cors", "-H", "Sec-Fetch-Dest: empty"]).code == "200")
     let asked = try String(contentsOf: log, encoding: .utf8)
     #expect(asked.contains("GET /in/index.html?q=1 ") && asked.contains("POST /p 300000 ") && asked.contains("'Host': 'localhost:\(port)'") && asked.contains("'Origin': 'http://localhost:\(port)'") && asked.contains("own=1"))
     #expect(!asked.contains("secret") && !asked.lowercased().contains("clockoffice") && !asked.contains("evil"))
 
     // Another page takes its place; the first is not seen any more.
     let file = d.appendingPathComponent("my page.html"); try put("<p>file</p>", file); try put("{}", d.appendingPathComponent("data.json")); try put("p{}", d.appendingPathComponent("a.css"))
-    #expect(get(pages.address(for: .file(file.path), unlock: t)!, with + ["-L"]).body == "<p>file</p>")
-    #expect(get(root + "/in/index.html", with).code == "404"); #expect(get(root + "/data.json", with).code == "404"); #expect(get(root + "/a.css", with).body == "p{}")
-    #expect(get(root + "/a.css", with + ["-H", "Sec-Fetch-Dest: empty"]).code == "404"); #expect(get(root + "/a.css", with + ["-H", "Range: bytes=1-"]).body == "{}")
+    let before = root, ticket = show(.file(file.path), t)
+    #expect(root != before); #expect(get(before + "/in/index.html", with).code == "000", "the page before closed with its port")
+    let start = get(ticket, with, write: "%{redirect_url}").code, fkey = String(URLComponents(string: start)!.path.split(separator: "/")[0])
+    #expect(start.hasSuffix("/\(fkey)/my%20page.html") && fkey.count == 64)
+    let shown = get(start, with + ["-i"]).body
+    #expect(shown.hasSuffix("<p>file</p>") && shown.contains("Content-Security-Policy: sandbox allow-scripts"), "an origin of no one")
+    #expect(get(root + "/a.css", with).code == "401", "a sandboxed page sends no cookie: the key is in its address")
+    let froot = root + "/" + fkey
+    #expect(get(froot + "/in/index.html", with).code == "404"); #expect(get(froot + "/data.json", with).code == "404"); #expect(get(froot + "/a.css").body == "p{}")
+    #expect(get(froot + "/a.css", ["-H", "Sec-Fetch-Dest: empty"]).code == "404"); #expect(get(froot + "/a.css", ["-H", "Range: bytes=1-"]).body == "{}")
     // Locked: nothing, neither with the key nor with a ticket from before.
-    let late = pages.address(for: .file(file.path), unlock: t)!; gate.lockNow()
-    #expect(get(root + "/my%20page.html", with).code == "401"); #expect(get(late, with).code == "403")
+    let late = show(.file(file.path), t), lroot = root; gate.lockNow()
+    #expect(get(lroot + "/\(fkey)/my%20page.html").code == "401"); #expect(get(late, with).code == "403")
     // A server that stopped says so.
     py.terminate(); py.waitUntilExit()
-    let gone = get(pages.address(for: web("http://localhost:\(port)/"), unlock: unlock())!, with + ["-L"]); #expect(gone.code == "502" && gone.body.contains("isn't running"))
+    let gone = get(show(web("http://localhost:\(port)/"), unlock()), with + ["-L"]); #expect(gone.code == "502" && gone.body.contains("isn't running"))
 }
 
 @Test func longOddTextIsSearchedForPagesQuickly() {

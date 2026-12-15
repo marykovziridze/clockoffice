@@ -113,7 +113,7 @@ final class Phone {
                 if cert.host == nil { try cert.make(host: me.host) }
                 guard cert.host == me.host else { throw Tailnet.Problem("This Mac has another Tailscale name now, so the page needs a new certificate. Choose “Make a new certificate” in the Phone page menu.") }
                 if let ends = cert.ends, ends < Date() { throw Tailnet.Problem("The page's certificate has run out. Choose “Make a new certificate” in the Phone page menu.") }
-                try door.start(me: me, port: port, identity: try cert.identity(), pages: port + 2)
+                try door.start(me: me, port: port, identity: try cert.identity(), pages: true)
                 return "\(me.host):\(port)"
             }
             DispatchQueue.main.async {

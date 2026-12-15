@@ -270,7 +270,8 @@ public final class PhoneDoor: @unchecked Sendable {
 
     // MARK: The wire
 
-    static let headLimit = 16_384, bodyLimit = 16_384, openLimit = 24
+    /// The head has room for cookies a page shown through `PhonePages` set on this host name: they come along here too.
+    static let headLimit = 65_536, bodyLimit = 16_384, openLimit = 24
 
     /// Reads one request. Nil while it is incomplete; throws when it is not one this door takes.
     struct Refused: Error { var status: Int }
@@ -316,7 +317,7 @@ public final class PhoneDoor: @unchecked Sendable {
         let fixed: [(String, String)] = [
             ("Content-Type", r.type), ("Content-Length", String(r.body.count)), ("Connection", "close"),
             ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
-            ("Cross-Origin-Resource-Policy", "same-origin"), ("X-Frame-Options", "DENY"),
+            ("Cross-Origin-Resource-Policy", "same-origin"), ("Cross-Origin-Opener-Policy", "same-origin"), ("X-Frame-Options", "DENY"),
             ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
         ]
         let head = "HTTP/1.1 \(r.status) \(words[r.status] ?? "Error")\r\n" + (fixed + r.headers).map { "\($0.0): \($0.1)\r\n" }.joined() + "\r\n"
@@ -325,13 +326,14 @@ public final class PhoneDoor: @unchecked Sendable {
 
     /// Opens the door for this Mac's name and login. Returns the port once it listens.
     /// `identity`: the page's certificate. Only tests go without one, and without the line.
-    /// `pages`: the port pages of this Mac are shown at; nil: none are. When it can't be had, the rest works without.
+    /// `pages`: whether pages of this Mac are shown on the phone, each at a port of its own. When they can't be, the rest
+    /// works without.
     @discardableResult
-    public func start(me: Tailnet.Me, port: UInt16, identity: SecIdentity?, pages: UInt16? = nil) throws -> UInt16 {
+    public func start(me: Tailnet.Me, port: UInt16, identity: SecIdentity?, pages: Bool = false) throws -> UInt16 {
         let at = try open(me: me, port: port, identity: identity)
-        if let pages {
+        if pages {
             let p = PhonePages(gate: gate) { [weak self] in self.map { d in d.lock.withLock { d.answering } } ?? false }
-            if (try? p.start(me: me, port: pages, identity: identity, admit: { [weak self] in self?.isMine($0) ?? false })) != nil { lock.withLock { self.pages = p } }
+            if (try? p.start(me: me, identity: identity, admit: { [weak self] in self?.isMine($0) ?? false })) != nil { lock.withLock { self.pages = p } }
         }
         return at
     }
@@ -437,7 +439,12 @@ public final class PhoneDoor: @unchecked Sendable {
                 else if done { c.cancel() }
                 // More than a small request ever is: a file that was let in.
                 else { self.read(c, buf, from: caller, until: soFar.count <= Self.headLimit + Self.bodyLimit && buf.count > Self.headLimit + Self.bodyLimit ? .now() + 60 : until) }
-            } catch { self.send(c, Response((error as? Refused)?.status ?? 400)) }
+            } catch {
+                let status = (error as? Refused)?.status ?? 400
+                // Too many cookies, set by a page shown on the phone: the browser drops them all, ClockOffice's too, and
+                // the phone asks for the passcode again instead of failing until its website data is cleared.
+                self.send(c, Response(status, headers: status == 431 ? [("Clear-Site-Data", "\"cookies\"")] : []))
+            }
         }
     }
 

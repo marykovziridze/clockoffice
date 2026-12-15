@@ -766,7 +766,9 @@ enum PhonePage {
         if (to && new URL(to).hostname === location.hostname) {
           // Where the phone starts this page anew on the way back, it goes on in the same conversation.
           try { localStorage.setItem(wasOpen, JSON.stringify({ id: openId, at: Date.now() })); } catch { /* the list, then */ }
-          if (!window.open(to, "_blank")) location.href = to;
+          // The page opened gets no hold on this one: it could put a page of its own here, asking for the passcode.
+          const w = window.open("", "_blank");
+          if (w) { w.opener = null; w.location.href = to; } else location.href = to;
         } else tellIn(r && r.data.problem || "Can't reach your Mac.");
       }
       const onMac = (h) => /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1?\])$/.test(h);

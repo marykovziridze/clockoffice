@@ -6,11 +6,13 @@ import UniformTypeIdentifiers
 /// Shows the phone a page a session opened on this Mac, at an address of its own.
 ///
 /// Its own port, never the phone page's: whatever runs in such a page must not be able to allow a request or send a
-/// reply there. A browser keeps two ports apart as two sites; cookies it does not, so ClockOffice's are never passed on
-/// and never taken from a page.
+/// reply there. A browser keeps two ports apart as two origins; cookies it does not, so ClockOffice's are never passed
+/// on and never taken from a page.
 ///
 /// One page at a time, the one last tapped, and only while the phone is unlocked. The phone gets in with a ticket that
-/// works once, within half a minute.
+/// works once, within half a minute. Each page tapped gets a port of its own, and the one before closes: a page still
+/// open in another tab can't read the next one. A page file is shown sandboxed, as an origin of no one: it can't read
+/// the other files of its folder.
 final class PhonePages: @unchecked Sendable {
     static let cookie = "__Host-clockoffice-page"
     static let headLimit = 65_536, bodyLimit = 25 * 1_048_576, openLimit = 24, fileLimit = 300 * 1_048_576
@@ -28,6 +30,8 @@ final class PhonePages: @unchecked Sendable {
     private var listener: NWListener?
     private var line: PhoneLine?
     private var secure = true
+    /// What a new port for the next page is opened with.
+    private var me: Tailnet.Me?, inner: UInt16 = 0, admit: @Sendable (String) -> Bool = { _ in false }
 
     init(gate: PhoneGate, mayAct: @escaping @Sendable () -> Bool) { self.gate = gate; self.mayAct = mayAct }
     deinit { stop() }
@@ -36,8 +40,9 @@ final class PhonePages: @unchecked Sendable {
 
     // MARK: Open and close
 
-    @discardableResult
-    func start(me: Tailnet.Me, port: UInt16, identity: SecIdentity?, admit: @escaping @Sendable (String) -> Bool) throws -> UInt16 {
+    /// Opens the door on 127.0.0.1 that pages come through. Only tests go without `identity`: then the door itself is the
+    /// address, the same for every page.
+    func start(me: Tailnet.Me, identity: SecIdentity?, admit: @escaping @Sendable (String) -> Bool) throws {
         stop()
         let params: NWParameters
         if let identity, let sec = sec_identity_create(identity) {
@@ -54,18 +59,25 @@ final class PhonePages: @unchecked Sendable {
         l.start(queue: .global(qos: .userInitiated))
         _ = ready.wait(timeout: .now() + 3)
         guard case .ready = l.state, let inner = l.port?.rawValue else { l.cancel(); throw Tailnet.Problem("Pages of this Mac can't be shown on the phone right now.") }
-        var at = inner, line: PhoneLine?
-        if identity != nil {
-            do {
-                // A page that stays in touch with its server (to show a change at once) is let, until the phone locks.
-                let made = try PhoneLine(address: me.address, port: port, door: inner, life: PhoneGate.unlockSeconds + 30, idle: PhoneGate.unlockSeconds + 30, admit: admit) { [weak self] from, _ in
-                    self?.lock.withLock { if self!.expected.count > 500 { self!.expected = [] }; _ = self!.expected.insert(from) }
-                }
-                at = made.port; line = made
-            } catch { l.cancel(); throw error }
+        lock.withLock {
+            listener = l; secure = identity != nil; self.me = me; self.inner = inner; self.admit = admit; address = me.host; expected = []
+            host = secure ? "" : "\(me.host):\(inner)"
         }
-        lock.withLock { listener = l; self.line = line; secure = identity != nil; host = "\(me.host):\(at)"; address = me.host; expected = [] }
-        return at
+    }
+
+    /// A port of its own for the page about to be shown, on the Tailscale address; the one before closes, and with it
+    /// whatever the page before still had open.
+    private func newLine() throws -> String {
+        let (me, inner, admit) = lock.withLock { (me, inner, admit) }
+        guard let me else { throw Tailnet.Problem("Pages of this Mac can't be shown on the phone right now.") }
+        // A page that stays in touch with its server (to show a change at once) is let, until the phone locks.
+        let made = try PhoneLine(address: me.address, port: 0, door: inner, life: PhoneGate.unlockSeconds + 30, idle: PhoneGate.unlockSeconds + 30, admit: admit) { [weak self] from, _ in
+            guard let self else { return }
+            self.lock.withLock { if self.expected.count > 500 { self.expected = [] }; _ = self.expected.insert(from) }
+        }
+        let old = lock.withLock { () -> PhoneLine? in defer { line = made; host = "\(me.host):\(made.port)"; shown = nil; expected = [] }; return line }
+        old?.close()
+        return lock.withLock { host }
     }
 
     func stop() {
@@ -80,11 +92,13 @@ final class PhonePages: @unchecked Sendable {
 
     /// An address that opens this page once, for the phone that is unlocked right now. Nil: pages are not on offer.
     func address(for page: LocalPage, unlock: String) -> String? {
-        lock.withLock {
-            guard listener != nil else { return nil }
+        guard lock.withLock({ listener != nil }) else { return nil }
+        let at: String
+        if lock.withLock({ secure }) { guard let made = try? newLine() else { return nil }; at = made } else { at = lock.withLock { host } }
+        return lock.withLock {
             let id = Self.secret()
             ticket = Ticket(id: id, page: page, unlock: unlock, at: .now())
-            return "\(secure ? "https" : "http")://\(host)/__clockoffice/\(id)"
+            return "\(secure ? "https" : "http")://\(at)/__clockoffice/\(id)"
         }
     }
     private static func secret() -> String { (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined() }
@@ -95,15 +109,15 @@ final class PhonePages: @unchecked Sendable {
         return s.page
     }
 
-    /// Where a page starts, seen from the phone.
-    static func start(of page: LocalPage) -> String {
+    /// Where a page starts, seen from the phone. A page file's address carries its key: sandboxed, it sends no cookie.
+    static func start(of page: LocalPage, key: String = "") -> String {
         switch page {
         case .web(let u):
             guard let c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return "/" }
             // Never "//…": that would name another site.
             return "/" + c.percentEncodedPath.drop { $0 == "/" } + (c.percentEncodedQuery.map { "?" + $0 } ?? "") + (c.percentEncodedFragment.map { "#" + $0 } ?? "")
         case .file(let p):
-            return "/" + ((p as NSString).lastPathComponent.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_."))) ?? "")
+            return (key.isEmpty ? "/" : "/\(key)/") + ((p as NSString).lastPathComponent.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_."))) ?? "")
         }
     }
 
@@ -178,10 +192,20 @@ final class PhonePages: @unchecked Sendable {
             guard let t, t.at + 30 > .now(), gate.left(t.unlock) != nil else { return say(c, 403, "This link has run out. Go back to ClockOffice and open the page again.") }
             let key = Self.secret()
             lock.withLock { shown = Shown(key: key, page: t.page, unlock: t.unlock) }
-            return send(c, 303, [("Location", Self.start(of: t.page)), ("Set-Cookie", "\(Self.cookie)=\(key); Path=/; Max-Age=\(Int(PhoneGate.unlockSeconds)); Secure; HttpOnly; SameSite=Strict")])
+            return send(c, 303, [("Location", Self.start(of: t.page, key: key)), ("Set-Cookie", "\(Self.cookie)=\(key); Path=/; Max-Age=\(Int(PhoneGate.unlockSeconds)); Secure; HttpOnly; SameSite=Strict")])
         }
-        let key = Self.key(h["cookie"])
+        // A page file: its key is in the address. A page this Mac serves: in the cookie, as its own paths can't change.
+        var key = Self.key(h["cookie"]), target = h.target
+        if let s = lock.withLock({ shown }), case .file = s.page {
+            key = target.hasPrefix("/\(s.key)/") ? s.key : nil
+            target = String(target.dropFirst(s.key.count + 1))
+        }
         guard let page = page(key) else { return say(c, 401, "Locked. Go back to ClockOffice, unlock it, and open the page again.") }
+        // Only the page itself, or a tap that opens it: never another page on the phone, the one shown before included.
+        if case .web = page, let site = h["sec-fetch-site"], !["same-origin", "none"].contains(site),
+           !(site == "same-site" && h.method == "GET" && h["sec-fetch-mode"] == "navigate" && (h["sec-fetch-dest"] ?? "document") == "document") {
+            return say(c, 403, "That didn't work.")
+        }
         // A helper a page installs would stay on the phone, between it and the next page shown here.
         guard h["service-worker"] == nil else { return say(c, 404, "Not here.") }
         let looking = ["GET", "HEAD", "OPTIONS"].contains(h.method) && h["upgrade"] == nil
@@ -189,7 +213,7 @@ final class PhonePages: @unchecked Sendable {
         if !looking, h["origin"]?.lowercased() != "https://" + host, secure { return say(c, 403, "That didn't work.") }
         guard looking || mayAct() else { return say(c, 403, "Answering from the phone is off, so this page can only be looked at.") }
         switch page {
-        case .file(let p): guard looking else { return say(c, 405, "Not here.") }; serve(c, h, p)
+        case .file(let p): guard looking else { return say(c, 405, "Not here.") }; serve(c, h, target, p)
         case .web(let u): pass(c, h, rest, to: u, key: key)
         }
     }
@@ -215,9 +239,9 @@ final class PhonePages: @unchecked Sendable {
         return real
     }
 
-    private func serve(_ c: NWConnection, _ h: Head, _ page: String) {
+    private func serve(_ c: NWConnection, _ h: Head, _ target: String, _ page: String) {
         // As for a page opened as a file on the Mac: its pictures and scripts load, but it can't read files with a script.
-        guard h["sec-fetch-dest"] != "empty", let p = Self.file(h.target, of: page) else { return say(c, 404, "Not here.") }
+        guard h["sec-fetch-dest"] != "empty", let p = Self.file(target, of: page) else { return say(c, 404, "Not here.") }
         var dir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: p, isDirectory: &dir), !dir.boolValue,
               let data = try? Data(contentsOf: URL(fileURLWithPath: p), options: .mappedIfSafe), data.count <= Self.fileLimit else { return say(c, 404, "This page isn't on your Mac any more.") }
@@ -225,7 +249,9 @@ final class PhonePages: @unchecked Sendable {
         var type = ["js": "text/javascript", "mjs": "text/javascript", "htm": "text/html", "html": "text/html", "css": "text/css"][ext] ?? UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
         // A page without its own note of it is written in UTF-8 these days; if it has one, that stands.
         if type.hasPrefix("text/"), !(type == "text/html" && data.prefix(2048).range(of: Data("charset".utf8)) != nil) { type += "; charset=utf-8" }
-        var fields = [("Content-Type", type), ("Accept-Ranges", "bytes")]
+        // An origin of no one: a frame or a picture of another file of the folder can't be read from the page.
+        var fields = [("Content-Type", type), ("Accept-Ranges", "bytes"),
+                      ("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads")]
         // A film is asked for in pieces.
         if let r = h["range"], r.hasPrefix("bytes="), !r.contains(",") {
             let ends = r.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false).map(String.init)
