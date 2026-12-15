@@ -342,7 +342,7 @@ final class MenuBar: NSObject {
             note("On: \(host)")
             note(phone.awake.held ? "Keeping the Mac awake while plugged in" : "On battery: the Mac may sleep, and the page with it")
             add("Copy the address for your phone", #selector(phoneCopy))
-            add("Set up your iPhone…", #selector(phoneSetUp))
+            add("Set up your phone…", #selector(phoneSetUp))
             if phone.push.isOn { add("Send a test notification", #selector(phoneTest)) }
             add("Lock the phone now", #selector(phoneLock))
         case .failed(let why):
@@ -394,7 +394,7 @@ final class MenuBar: NSObject {
         hide(); busy = true
         let a = NSAlert()
         a.messageText = "Make a new certificate?"
-        a.informativeText = "Your iPhone stops recognising this Mac until you set it up once more."
+        a.informativeText = "Your phone stops recognising this Mac until you set it up once more."
         a.addButton(withTitle: "Make a new one"); a.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         let yes = a.runModal() == .alertFirstButtonReturn
@@ -446,7 +446,7 @@ final class MenuBar: NSObject {
         while true {
             let a = NSAlert()
             a.messageText = "Choose a passcode for the phone page"
-            a.informativeText = (problem.isEmpty ? "" : problem + "\n\n") + "6 to 12 digits. Don't use your iPhone's own passcode."
+            a.informativeText = (problem.isEmpty ? "" : problem + "\n\n") + "6 to 12 digits. Don't use your phone's own passcode."
             let box = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 60))
             let one = NSSecureTextField(frame: NSRect(x: 0, y: 34, width: 240, height: 24))
             let two = NSSecureTextField(frame: NSRect(x: 0, y: 2, width: 240, height: 24))

@@ -76,7 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let self, NSApp.isActive, Date().timeIntervalSince(self.lastLinkAt) > 2,
                   self.mainWindow != nil, !self.mainWindow.exists, !self.menuBar.isOpen,
-                  !self.menuBar.surface.holdOpen, !self.menuBar.busy else { return }
+                  !self.menuBar.surface.holdOpen, !self.menuBar.busy,
+                  // Another window of the app brought it forward (the phone's setup, an alert): that one is wanted, not this.
+                  !NSApp.windows.contains(where: { $0.isVisible && $0.styleMask.contains(.titled) }) else { return }
             self.mainWindow.show()
         }
     }

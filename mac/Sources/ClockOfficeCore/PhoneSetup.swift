@@ -14,7 +14,7 @@ import Network
 public final class PhoneSetup: @unchecked Sendable {
     /// What the profile's name ends in on the phone.
     public let number: String
-    /// The start of the certificate's SHA-256 fingerprint, as Android shows it ("AB 12 CD 34").
+    /// The start of the certificate's SHA-256 fingerprint, as Android shows it ("AB:12:CD:34").
     public let fingerprint: String
     public let address: String
     private let page: String, android: String
@@ -54,7 +54,7 @@ public final class PhoneSetup: @unchecked Sendable {
         w?.close(); l?.cancel()
     }
 
-    static func fingerprint(_ der: Data) -> String { SHA256.hash(data: der).prefix(4).map { String(format: "%02X", $0) }.joined(separator: " ") }
+    static func fingerprint(_ der: Data) -> String { SHA256.hash(data: der).prefix(4).map { String(format: "%02X", $0) }.joined(separator: ":") }
 
     func answer(_ r: PhoneDoor.Request) -> PhoneDoor.Response {
         guard r.method == "GET" else { return .init(404) }
@@ -160,20 +160,21 @@ extension PhonePage {
     <main class="setup">
     <h1>Set up ClockOffice</h1>
     <ol>
-    <li><p><strong>Get the file</strong></p><p>It lands in Downloads.</p><a class="go" href="/ClockOffice.crt">Get the file</a></li>
+    <li><p><strong>Get the file</strong></p><p>Chrome says it can't download it securely: tap Keep. It lands in Downloads.</p><a class="go" href="/ClockOffice.crt">Get the file</a></li>
     <li><p><strong>Install it</strong></p>
     <p>Open <strong>Settings</strong> and search for:</p>
     <div class="see" role="img" aria-label="CA certificate"><span>CA certificate</span><i></i></div>
     <p>Tap Install anyway, then pick <strong>ClockOffice.crt</strong> from Downloads.</p>
     <p class="path">Not found? Security &amp; privacy › More security settings › Encryption &amp; credentials › Install a certificate › CA certificate.</p></li>
     <li><p><strong>Check it</strong></p>
-    <p>In Encryption &amp; credentials, tap Trusted credentials, then User, then:</p>
+    <p>Search Settings for <strong>Trusted credentials</strong>, open it, tap User, then:</p>
     <div class="see" role="img" aria-label="ClockOffice on this Mac"><span>ClockOffice on this Mac</span><i></i></div>
-    <p>Its SHA-256 fingerprint must start with the numbers on your Mac. If not, tap Remove.</p></li>
+    <p>Its SHA-256 fingerprint must start with the one on your Mac. If not, tap Uninstall.</p></li>
     <li><p><strong>Put it on your Home screen</strong></p>
     <p>Tap the button below. On the page that opens, tap Chrome's menu ⋮, then:</p>
     <div class="see" role="img" aria-label="Add to Home screen"><span>Add to Home screen</span></div>
-    <p class="path">Or Install app, if Chrome offers that.</p><a class="go" href="\#(open)">Open ClockOffice</a></li>
+    <div class="see" role="img" aria-label="Install"><span>Install</span></div>
+    <p class="path">The icon lands among your apps; hold it to put it on a Home screen page.</p><a class="go" href="\#(open)">Open ClockOffice</a></li>
     </ol>
     </main>
     </body>

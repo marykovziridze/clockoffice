@@ -44,7 +44,7 @@ Your sessions on your iPhone: who is waiting, the conversations, and answering t
 - Needs [Tailscale](https://tailscale.com) on the Mac and the phone, both signed in to the same account.
 - Right-click the icon in the menu bar → "Phone page" → "Turn on…", and choose a passcode. A QR code then opens the
   steps on the phone: it installs the page's own certificate, so the phone recognises your Mac, and adds the page to the
-  home screen. Install it only if the number on the phone is the one on your Mac. "Set up your iPhone…" shows it again.
+  home screen. Install it only if the number on the phone is the one on your Mac. "Set up your phone…" shows it again.
 - "Answer from the phone", in the same menu, is a switch of its own. With it on you can reply, pick a question's answer,
   and press Allow or Deny. Allow is offered only when the whole request fits on the page; a press goes out after four
   seconds, with an Undo. A permission request waits up to 12 hours.

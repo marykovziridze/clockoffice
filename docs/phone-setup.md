@@ -20,7 +20,7 @@ Setting it up takes four steps, once.
 
 1. Right-click the ClockOffice icon in the Mac's menu bar → **Phone page** → **Turn on…**
 2. Choose a passcode of 6 to 12 digits, not the one your iPhone uses.
-3. A window opens with a QR code, a number for an iPhone and a fingerprint for Android. Keep it open; it closes by itself after 15 minutes. **Set up your iPhone…** in the same menu brings it back.
+3. A window opens with a QR code, a number for an iPhone and a fingerprint for Android. Keep it open; it closes by itself after 15 minutes. **Set up your phone…** in the same menu brings it back.
 
 ## 3. Set up the phone
 
@@ -31,16 +31,32 @@ Scan the QR code with the phone's camera. The page that opens shows each step.
 1. **Get the file.** Tap Allow, then Close.
 2. **Install it.** Settings → Profile Downloaded. Install it **only if the number is the one on your Mac**. "Not Signed" in red is fine: your own Mac made it.
 3. **Trust it.** Settings → General → About → Certificate Trust Settings, at the very bottom. Switch on "ClockOffice on this Mac".
-4. **Put it on your Home Screen.** Go back to the page, tap Open ClockOffice, then Share → Add to Home Screen.
+4. **Put it on your Home Screen.** See below.
 
 ### Android
 
-1. **Get the file.** Tap Get the file; it lands in Downloads.
+1. **Get the file.** Tap Get the file. Chrome says it can't be downloaded securely: tap Keep. It lands in Downloads.
 2. **Install it.** Open Settings and search for **CA certificate**. Tap Install anyway and pick `ClockOffice.crt`. Not found? Security & privacy → More security settings → Encryption & credentials → Install a certificate → CA certificate. The names differ a little between makes.
-3. **Check it.** Encryption & credentials → Trusted credentials → User → ClockOffice on this Mac. Its SHA-256 fingerprint must start with the fingerprint on your Mac. If not, remove it.
-4. **Put it on your Home screen.** Go back to the page, tap Open ClockOffice, then Chrome's menu ⋮ → Add to Home screen (or Install app).
+3. **Check it.** Search Settings for **Trusted credentials**, open it, tap User, then ClockOffice on this Mac. Its SHA-256 fingerprint must start with the one on your Mac (for example `B2:70:00:CE`). If not, tap Uninstall.
+4. **Put it on your Home screen.** See below.
 
 The file is a certificate: it is how your phone knows it is talking to your Mac. It works for that one address only.
+
+### Put it on your Home Screen
+
+It then opens like an app, full screen, and only from there can it send you notifications. On the setup page, tap **Open ClockOffice** first.
+
+**iPhone (Safari)**
+1. Tap Safari's menu, next to the address, then **Share**.
+2. Tap **Add to Home Screen**. Not there? Tap **View More** first.
+3. Tap **Add**, top right. The ClockOffice clock is on your Home Screen.
+
+**Android (Chrome)**
+1. Tap Chrome's menu ⋮, top right.
+2. Tap **Add to Home screen**, then **Install**.
+3. The icon lands among your apps. Hold it and drag it onto a Home screen page if it isn't there already.
+
+Open ClockOffice from that icon from now on, not from the browser.
 
 ## 4. Choose what the phone may do
 
@@ -62,6 +78,7 @@ The Mac has to be awake, with ClockOffice and Tailscale running. On the charger 
 | "Tailscale did not answer" on the Mac | Open the Tailscale app, then Phone page → Try again. If it stays stuck, restart the Mac. |
 | "This Mac has no name in your Tailscale network" | Switch on MagicDNS on the DNS page of Tailscale's admin console (on by default for accounts made since October 2022). |
 | No "Profile Downloaded" in Settings (iPhone) | Look in General → VPN & Device Management. |
+| Android: no icon after Install | Check that the phone is signed in to Google Play: Chrome installs the icon through it. |
 | Android: Chrome says the connection is not private | Do "Install it" in step 3 again: it has to be a CA certificate, not a VPN & app user certificate. |
 | Safari says the connection is not private | Do "Trust it" in step 3 again. |
 | The phone stays locked after five wrong passcodes | On the Mac: Phone page → 5 wrong passcodes: let the phone try again. |
