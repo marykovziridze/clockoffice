@@ -222,6 +222,12 @@ enum PhonePage {
     .door .dial { width:84px; height:84px; }
     .door p { margin:26px 0 0; max-width:300px; min-height:2.8em; display:flex; align-items:center; justify-content:center; }
     .door small { margin-top:26px; color:var(--sub); font-size:15px; max-width:280px; }
+    .lost h1 { margin:26px 0 0; font-size:22px; line-height:1.25; font-weight:700; letter-spacing:-.01em; }
+    .lost .when { min-height:0; margin-top:6px; color:var(--sub); font-size:15px; }
+    .lost ul { list-style:none; width:100%; max-width:320px; margin:28px 0 30px; padding:0; text-align:left; border-top:1px solid var(--hair); }
+    .lost li { padding:13px 0; border-bottom:1px solid var(--hair); }
+    .lost .again { min-width:180px; min-height:50px; padding:0 24px; border-radius:25px; background:var(--ink); color:var(--panel); font-weight:600; text-align:center; }
+    .lost .again:active { opacity:.6; } .lost .again:disabled { opacity:.45; }
     .dots { display:flex; gap:20px; height:14px; margin:6px 0 34px; justify-content:center; }
     .dots i { width:13px; height:13px; border-radius:50%; border:1.5px solid var(--ink); }
     .dots i.on { background:var(--ink); }
@@ -312,6 +318,7 @@ enum PhonePage {
       };
 
       // The way to the Mac. Null means it did not answer.
+      let met = 0;
       async function call(path, body, patience = 9000) {
         flying++;
         const stop = new AbortController(), t = setTimeout(() => stop.abort(), patience);
@@ -324,6 +331,7 @@ enum PhonePage {
           // Tailscale answers itself when ClockOffice is not running. An answer cut off on the way is none at all.
           if (r.status >= 500) return null;
           const data = await r.json();
+          if (Date.now() - met > 60000) { met = Date.now(); try { localStorage.setItem(metAt, String(Math.floor(met / 1000))); } catch { /* not kept, then */ } }
           return data && typeof data === "object" ? { status: r.status, data } : null;
         } catch { return null; } finally { clearTimeout(t); flying--; }
       }
@@ -340,9 +348,27 @@ enum PhonePage {
       // The locked page: dots and a number pad, as the phone's own. It draws no field, so no keyboard comes up.
       // `length` is how many digits the passcode has; known, the last digit is the Enter.
       let code = "", press = null;
+      // The Mac does not answer: what to look at, in the order it is most often the cause. Asked again by itself every few
+      // seconds; the page goes on where it was as soon as there is an answer.
+      let lost = false;
+      const metAt = "clockoffice-met";
+      function away() {
+        if (lost && view === "door") return tried(false);
+        if (view !== "door") forget();
+        lost = true; press = null; code = "";
+        let met = null; try { met = Number(localStorage.getItem(metAt)) || null; } catch { /* not known, then */ }
+        const offline = navigator.onLine === false, again = button("again", null, () => { tried(true); look(); }, "Try again");
+        const when = met ? el("p", "when", `Last reached ${clock(met)}`) : null, h = el("h1", "", offline ? "Your phone is offline" : "Can’t reach your Mac");
+        h.setAttribute("role", "status");
+        app.className = "";
+        app.replaceChildren(el("div", "door lost", dial("plain"), h, when,
+          el("ul", "", ...(offline ? ["Turn on Wi-Fi or mobile data"] : ["Wake your Mac, and plug it in", "Turn on Tailscale on this phone", "Open ClockOffice on your Mac"]).map((t) => el("li", "", t))), again));
+        window.scrollTo(0, 0);
+      }
+      function tried(now) { const b = document.querySelector(".lost .again"); if (b) { b.disabled = now; b.textContent = now ? "Trying…" : "Try again"; } }
       function door(message, blocked) {
-        code = "";
-        const say = el("p", "", message || "Enter your passcode"); say.setAttribute("role", "status");
+        code = ""; lost = false;
+        const say = el("p", "", message || "Enter your passcode"); say.setAttribute("role", "status"); if (message) say.dataset.said = "1";
         if (blocked) {
           press = null;
           say.textContent = "Too many wrong passcodes. On your Mac, right-click the ClockOffice icon, open “Phone page” and let the phone try again.";
@@ -376,10 +402,10 @@ enum PhonePage {
           busy = false; page.classList.remove("checking"); code = "";
           if (view !== "door") return;
           if (r && r.status === 200) { length = r.data.digits || 0; until = performance.now() + r.data.left * 1000; view = "list"; press = null; draw(); await tick(); bellState(); return; }
-          if (r && r.data.blocked) return door(null, true);
-          say.textContent = !r ? "Can't reach your Mac. It may be asleep, or Tailscale or ClockOffice is off."
-            : r.data.left ? `Wrong passcode. ${r.data.left} ${r.data.left === 1 ? "try" : "tries"} left.` : "That didn't work. Try again.";
-          if (r) page.classList.add("no");
+          if (!r) return away();
+          if (r.data.blocked) return door(null, true);
+          say.textContent = r.data.left ? `Wrong passcode. ${r.data.left} ${r.data.left === 1 ? "try" : "tries"} left.` : "That didn't work. Try again.";
+          page.classList.add("no");
           show();
         }
         show();
@@ -1186,26 +1212,28 @@ enum PhonePage {
         if (performance.now() >= until) return forget("Locked again after 5 minutes.");
         const t = document.querySelector(".left"); if (t) t.textContent = timeLeft();
       }, 500);
-      setInterval(() => { if (!flying) tick(); }, 4000);
+      setInterval(() => { if (!flying) { if (lost && !document.hidden) look(); else tick(); } }, 4000);
+      addEventListener("online", () => { if (lost) { lost = false; away(); look(); } });
 
       let looks = 0;            // only the latest look counts: an old one that timed out locked a page that worked again
       async function look() {
         const mine = ++looks;
         // The first request after the phone wakes is often lost: a short wait, then once more.
-        const r = await call("state", undefined, 3500) || (mine === looks ? await call("state", undefined, 7000) : null);
+        const slow = setTimeout(() => { const p = document.querySelector(".door:not(.lost) > p"); if (mine === looks && view === "door" && !code && !busy && p && !p.dataset.said) p.textContent = "Connecting to your Mac…"; }, 900);
+        const r = await call("state", undefined, 2500) || (mine === looks && !lost ? await call("state", undefined, 4000) : null);
+        clearTimeout(slow);
         if (mine !== looks || document.hidden) return;
-        if (r && r.status === 200 && view === "door" && !busy && length !== r.data.digits) { length = r.data.digits; if (!code && !r.data.blocked) door(); }
+        if (r && r.status === 200 && view === "door" && !busy && (lost || length !== r.data.digits || /^Connecting/.test((document.querySelector(".door > p") || {}).textContent))) { length = r.data.digits; if (!code && !r.data.blocked && !r.data.unlocked) door(); }
         if (busy) return;
         if (r && r.status === 200 && r.data.unlocked) {
           until = performance.now() + r.data.left * 1000;
-          if (view === "door") view = "list";
+          if (view === "door") { view = "list"; lost = false; press = null; }
           if (view === "list") draw();
           await tick(view === "session" && !place);
           if (bell === "none") bellState();
         } else if (r && r.status === 403) forget("This phone isn't signed in to your own Tailscale account.");
         else if (r) { if (view !== "door" || r.data.blocked) forget(); if (r.data.blocked) door(null, true); }
-        else if (view !== "door") forget("Can't reach your Mac, so the page locked itself.");
-        else if (!busy && !code) door("Can't reach your Mac. It may be asleep, or Tailscale or ClockOffice is off.");
+        else if (view !== "door" || !code) away();
       }
       // Covered and emptied while away, so the picture the phone keeps of open apps shows nothing.
       document.addEventListener("visibilitychange", async () => {
