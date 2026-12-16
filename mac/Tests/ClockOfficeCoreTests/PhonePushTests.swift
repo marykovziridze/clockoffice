@@ -75,3 +75,11 @@ private func due(_ n: inout PhoneNudge, _ asking: [(String, Date)], idle: TimeIn
     var o = PhoneNudge()
     do { let d = due(&o, [("old", t)], idle: 300, now: t.addingTimeInterval(4000)); #expect(d == false) }
 }
+
+@Test func aQuestionSeenOnThePhoneIsNotToldAndTheNextOneIs() {
+    var n = PhoneNudge()
+    let t = Date(timeIntervalSince1970: 100_000)
+    n.saw(["a"])
+    do { let d = due(&n, [("a", t)], idle: 200, now: t.addingTimeInterval(200)); #expect(d == false) }
+    do { let d = due(&n, [("a", t), ("b", t.addingTimeInterval(210))], idle: 220, now: t.addingTimeInterval(220)); #expect(d == true) }
+}

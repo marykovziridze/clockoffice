@@ -34,6 +34,23 @@ public final class PhoneDoor: @unchecked Sendable {
         /// The question as it stands, to send back with an answer to it.
         var mark: String
         var options: [String], canType: Bool, why: String?, ask: PhoneAsk?, link: String?
+        /// The model it runs on and how full its context is (percent), when the status line has told.
+        var model: String? = nil, context: Int? = nil
+    }
+    /// The plan's limits. `on`: the user switched "Show usage and model" on. Times are sent as they are: the phone may be
+    /// in another time zone.
+    public struct Usage: Codable, Equatable, Sendable {
+        public struct Window: Codable, Equatable, Sendable { public var percent: Double, resets: Double? }
+        public var on: Bool, session: Window?, week: Window?, at: Double?
+        var models: [String: String] = [:], contexts: [String: Int] = [:]
+        enum CodingKeys: String, CodingKey { case on, session, week, at }
+        public init(on: Bool = false, limits: UsageLimits? = nil, models: [String: String] = [:], contexts: [String: Int] = [:]) {
+            self.on = on; self.models = models; self.contexts = contexts
+            guard on, let limits else { return }
+            session = limits.sessionPercent.map { Window(percent: $0, resets: limits.sessionResets?.timeIntervalSince1970) }
+            week = limits.weekPercent.map { Window(percent: $0, resets: limits.weekResets?.timeIntervalSince1970) }
+            at = limits.at.timeIntervalSince1970
+        }
     }
     /// `pages`: the names of pages on this Mac that go with it; nil when pages can't be opened on the phone.
     struct Said: Codable, Equatable { var id: String, you: Bool, text: String, pictures: Int, at: Double?, pages: [String]? = nil }
@@ -53,6 +70,10 @@ public final class PhoneDoor: @unchecked Sendable {
     public var onLost: (@Sendable () -> Void)?
     private var sessions: [Session] = []
     private var limited = false
+    private var usage = Usage()
+    private var looked: Date = .distantPast
+    /// When the list last went to a phone that shows it: a page that is hidden does not ask.
+    public var lastLook: Date { lock.withLock { looked } }
     private var choices: [String: PhoneChoice] = [:]
     private var answering = false
     private var listener: NWListener?
@@ -85,8 +106,8 @@ public final class PhoneDoor: @unchecked Sendable {
         self.who = who; self.gate = gate; self.icon = icon; self.conversation = conversation
     }
 
-    public func update(_ sessions: [Session], choices: [String: PhoneChoice] = [:], answering: Bool = false, limited: Bool) {
-        lock.withLock { self.sessions = sessions; self.choices = choices; self.answering = answering; self.limited = limited }
+    public func update(_ sessions: [Session], choices: [String: PhoneChoice] = [:], answering: Bool = false, limited: Bool, usage: Usage = Usage()) {
+        lock.withLock { self.usage = usage; self.sessions = sessions; self.choices = choices; self.answering = answering; self.limited = limited }
     }
 
     // MARK: Answers
@@ -107,7 +128,7 @@ public final class PhoneDoor: @unchecked Sendable {
 
         if r.method == "GET" {
             switch r.path {
-            case "/": return Response(200, "text/html; charset=utf-8", Data(PhonePage.html.utf8))
+            case "/": return Response(200, "text/html; charset=utf-8", Data(PhonePage.whole.utf8))
             case "/app.css": return Response(200, "text/css; charset=utf-8", Data(PhonePage.css.utf8))
             case "/app.js": return Response(200, "text/javascript; charset=utf-8", Data(PhonePage.js.utf8))
             case "/sw.js": return Response(200, "text/javascript; charset=utf-8", Data(PhonePage.worker.utf8))
@@ -133,8 +154,11 @@ public final class PhoneDoor: @unchecked Sendable {
             return Response(200, headers: [Self.setCookie("", for: 0)])
         case ("GET", "/api/sessions"):
             guard gate.left(token) != nil else { return Response(401) }
-            let (list, choices, answering, limited) = lock.withLock { (sessions, self.choices, self.answering, self.limited) }
-            return .json(list.map { Self.row($0, choice: answering ? choices[$0.id] ?? PhoneChoice() : PhoneChoice(why: Self.off), limited: limited) })
+            let (list, choices, answering, limited, usage) = lock.withLock { looked = Date(); return (sessions, self.choices, self.answering, self.limited, self.usage) }
+            return .json(list.map { Self.row($0, choice: answering ? choices[$0.id] ?? PhoneChoice() : PhoneChoice(why: Self.off), limited: limited, usage: usage) })
+        case ("GET", "/api/usage"):
+            guard gate.left(token) != nil else { return Response(401) }
+            return .json(lock.withLock { usage })
         case ("GET", "/api/conversation"):
             guard gate.left(token) != nil else { return Response(401) }
             // Only a session on the list: the phone's words never become part of a file's path.
@@ -257,7 +281,7 @@ public final class PhoneDoor: @unchecked Sendable {
         return mine.count == 1 ? String(mine[0].dropFirst(cookie.count + 1)) : nil
     }
 
-    static func row(_ s: Session, choice: PhoneChoice, limited: Bool) -> Row {
+    static func row(_ s: Session, choice: PhoneChoice, limited: Bool, usage: Usage = Usage()) -> Row {
         let line = (s.state == .asking ? s.headline ?? s.question : s.inShort) ?? s.title
         return Row(id: s.id, project: Redactor.redact(s.project), title: Redactor.redact(s.title), tool: s.tool, state: s.state.rawValue,
                    since: s.since.timeIntervalSince1970, line: Redactor.redact(line),
@@ -265,7 +289,7 @@ public final class PhoneDoor: @unchecked Sendable {
                    question: s.state == .asking && s.certain ? s.question.map(Redactor.redact) : nil,
                    limited: limited && s.tool == "Claude Code" && s.state == .working,
                    mark: Snapshot.mark(s.stamp), options: choice.ask == nil && choice.why == nil ? s.options.map { Redactor.redact($0.label) } : [],
-                   canType: choice.canType, why: choice.why, ask: choice.ask, link: choice.link)
+                   canType: choice.canType, why: choice.why, ask: choice.ask, link: choice.link, model: usage.models[s.id], context: usage.contexts[s.id])
     }
 
     // MARK: The wire
@@ -318,7 +342,7 @@ public final class PhoneDoor: @unchecked Sendable {
             ("Content-Type", r.type), ("Content-Length", String(r.body.count)), ("Connection", "close"),
             ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
             ("Cross-Origin-Resource-Policy", "same-origin"), ("Cross-Origin-Opener-Policy", "same-origin"), ("X-Frame-Options", "DENY"),
-            ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+            ("Content-Security-Policy", "default-src 'none'; script-src 'self' \(PhonePage.hashes.js); style-src 'self' \(PhonePage.hashes.css); img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
         ]
         let head = "HTTP/1.1 \(r.status) \(words[r.status] ?? "Error")\r\n" + (fixed + r.headers).map { "\($0.0): \($0.1)\r\n" }.joined() + "\r\n"
         return Data(head.utf8) + r.body
@@ -396,8 +420,9 @@ public final class PhoneDoor: @unchecked Sendable {
         guard let me = lock.withLock({ me }) else { return false }
         let now = DispatchTime.now()
         if let k = lock.withLock({ known[address] }), now < k.at + 60 { return k.mine }
-        let mine = who(address) == me.login
-        lock.withLock { if known.count > 200 { known = [:] }; known[address] = (mine, now) }
+        let login = who(address), mine = login == me.login
+        // Tailscale did not answer, as when the Mac wakes: asked again in a moment, not after a minute.
+        lock.withLock { if known.count > 200 { known = [:] }; known[address] = (mine, login == nil ? now - 58 : now) }
         return mine
     }
 
@@ -422,9 +447,9 @@ public final class PhoneDoor: @unchecked Sendable {
             }
         }
         c.start(queue: .global(qos: .userInitiated))
-        // A request has five seconds to arrive, a file a minute, and the whole exchange a minute and a half.
+        // A request has ten seconds to arrive (a phone that just woke needs them), a file a minute, and the whole exchange a minute and a half.
         DispatchQueue.global().asyncAfter(deadline: .now() + 90) { c.cancel() }
-        read(c, Data(), from: caller, until: .now() + 5)
+        read(c, Data(), from: caller, until: .now() + 10)
     }
 
     private func read(_ c: NWConnection, _ soFar: Data, from caller: String, until: DispatchTime) {

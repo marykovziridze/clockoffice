@@ -17,6 +17,8 @@ final class Phone {
     let cert: PhoneCert
     let push: PhonePush
     private var due = PhoneNudge()
+    /// The questions the page could show since `at`.
+    private var shown: (keys: [String], at: Date) = ([], .distantPast)
     private let door: PhoneDoor
     private let port: UInt16
     /// Where earlier versions listened, for Tailscale to pass on.
@@ -71,8 +73,8 @@ final class Phone {
         }
     }
 
-    func update(_ sessions: [Session], choices: [String: PhoneChoice], limited: Bool) {
-        door.update(sessions, choices: choices, answering: answering, limited: limited)
+    func update(_ sessions: [Session], choices: [String: PhoneChoice], limited: Bool, usage: PhoneDoor.Usage) {
+        door.update(sessions, choices: choices, answering: answering, limited: limited, usage: usage)
     }
     func onAct(_ run: @escaping @MainActor (PhoneAct, @escaping @Sendable (String?) -> Void) -> Void) {
         let note = door.onEvent
@@ -142,12 +144,23 @@ final class Phone {
         work.async { door.stop() } // behind a start still running
     }
 
+    /// Seconds since this Mac was touched.
+    static var idle: TimeInterval { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) }
+    /// The page is on and may answer.
+    var canAnswer: Bool { if case .on = state { return answering } else { return false } }
+    func lookedAt(within s: TimeInterval) -> Bool { Date().timeIntervalSince(door.lastLook) < s }
+
     /// Nudges the phone when a session asks and the user is away from this Mac.
     func tell(_ asking: [Session]) {
+        let now = Date(), all = asking.map { (key: "\($0.id)@\(Int($0.since.timeIntervalSince1970))", since: $0.since) }, look = door.lastLook
+        // Asked for after they were there: the user has had these in front of them.
+        if look > shown.at { due.saw(shown.keys) }
+        shown = (all.map(\.key), now)
         guard case .on = state, push.isOn else { return }
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-        // Somebody is looking at the page right now.
-        guard due.due(asking.map { ("\($0.id)@\(Int($0.since.timeIntervalSince1970))", $0.since) }, idle: idle, now: Date()), !gate.isOpen else { return }
+        let idle = Self.idle
+        // Somebody is looking at the page right now: it asks every four seconds. Looked at before anything counts as told:
+        // a question of the five minutes after an unlock, the phone back in the pocket, never came through.
+        guard now.timeIntervalSince(look) > 10, due.due(all, idle: idle, now: now) else { return }
         nudge { _ in }
     }
     /// `told`: what went wrong, or nil.

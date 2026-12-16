@@ -48,3 +48,26 @@ private func at(_ h: Int, _ m: Int, day: Int = 18) -> Date { cal.date(from: Date
     #expect(!UsageWords.keepWeek(session: 40, week: nil))
     #expect(UsageWords.keepWeek(session: nil, week: 30))
 }
+
+@Test func anOldPictureOfTheLimitsNeverReplacesANewerOne() {
+    let inbox = UsageInbox(), t = Date(timeIntervalSince1970: 1_800_000_000)
+    func report(_ sid: String, _ five: Double, _ resets: Int, _ week: Double, after: TimeInterval) {
+        let o: [String: Any] = ["session_id": sid, "context_window": ["used_percentage": 41.6],
+                                "rate_limits": ["five_hour": ["used_percentage": five, "resets_at": resets], "seven_day": ["used_percentage": week, "resets_at": 1_800_500_000]]]
+        _ = inbox.receive(try! JSONSerialization.data(withJSONObject: o), now: t.addingTimeInterval(after))
+    }
+    report("idle", 30, 1_800_010_000, 20, after: 0)
+    report("busy", 62, 1_800_010_000, 24, after: 10)
+    // The idle one repeats itself: its old numbers count for nothing, and don't make the picture look fresh.
+    report("idle", 30, 1_800_010_000, 20, after: 20)
+    #expect(inbox.current()?.sessionPercent == 62 && inbox.current()?.weekPercent == 24 && inbox.current()?.at == t.addingTimeInterval(10))
+    // First heard of, with a window that is over.
+    report("late", 99, 1_799_990_000, 10, after: 30)
+    #expect(inbox.current()?.sessionPercent == 62 && inbox.current()?.weekPercent == 24)
+    // A new window starts low, from the session that works.
+    report("busy", 3, 1_800_028_000, 25, after: 40)
+    #expect(inbox.current()?.sessionPercent == 3 && inbox.current()?.weekPercent == 25)
+    #expect(inbox.allContexts()["busy"] == 42)
+    inbox.clear()
+    #expect(inbox.current() == nil && inbox.allContexts().isEmpty)
+}

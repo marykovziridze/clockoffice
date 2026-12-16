@@ -37,8 +37,9 @@ I didn't find one that lists every waiting session with how long it has waited a
 - Your Codex conversations in the same list. You see what each one is doing and what it asks, and you answer in its own window.
 - The question itself, and how long it has waited. No more opening five windows to find the one that stopped.
 - An answer from the menu bar. One click when the question offers choices, a reply box when it does not.
-- Your plan usage at the foot of the list, if you switch it on.
-- The same list on your iPhone or Android phone, if you [set it up](docs/phone-setup.md), and the answers too: no Remote Control needed, and no server in between. The page comes from your own Mac.
+- Your plan usage at the foot of the list, on the Mac and on the phone, if you switch it on.
+- The same list on your iPhone or Android phone, if you [set it up](docs/phone-setup.md), and the answers too: no Remote Control needed, and no server in between. The page comes from your own Mac, so the Mac has to be awake: it is kept awake on the charger, not on battery.
+- Permission requests of helpers (subagents) that work in the background. While you are away they are held for your phone; at the Mac they come up in the session's own window.
 - It runs on your Mac. No server, no telemetry. Only the phone page needs an account, with Tailscale.
 
 <img src="mac/docs/demo.gif" width="442" alt="A seven-second recording of the ClockOffice dropdown. Two sessions are waiting. A click on the suggested answer &quot;yes&quot; answers the first, a typed reply answers the second, and the number next to the clock in the menu bar goes from 2 to 1 to none.">

@@ -504,3 +504,32 @@ private func fileId(_ r: PhoneDoor.Response) -> String? { ((try? JSONSerializati
     for n in ["1", "2", "3", "4", "-1", "x", "/etc/passwd"] { #expect(get(n).status == 404, "\(n)") }
     #expect(get("0", turn: "../t").status == 404)
 }
+
+@Test func codeThatOnlyNamesASecretIsShownAndARealOneIsNot() {
+    for fine in ["token=$(cat f.txt)", "export API_KEY=\"$MY_KEY\"", "const token = read()", "echo 'secret: '", "password=${DB_PASS}", "token = process.env.TOKEN"] { #expect(Redactor.redact(fine) == fine, "\(fine)") }
+    for bad in ["password=hunter2", "token: \"abc123\"", "secret = $ecretWord1", "password=${X:-hunter2}", "password: $Ab12cd", "api_key = 'xyz987'"] { #expect(Redactor.redact(bad) != bad, "\(bad)") }
+}
+
+@Test func theLimitsReachThePhoneOnlyBehindThePasscode() throws {
+    let g = gate(), (d, _) = try door(g); defer { d.stop() }
+    let u = UsageLimits(sessionPercent: 62, sessionResets: Date(timeIntervalSince1970: 1000), weekPercent: 24, at: Date(timeIntervalSince1970: 500))
+    d.update([sample()], limited: false, usage: .init(on: true, limits: u, models: ["s1": "Opus 5.5"], contexts: ["s1": 72]))
+    #expect(d.answered(ask("GET", "/api/usage")).status == 401)
+    let before = d.lastLook, t = token(g.unlock("482913"))!
+    let said = String(decoding: d.answered(ask("GET", "/api/usage", cookie: t)).body, as: UTF8.self)
+    #expect(said.contains(#""percent":62"#)); #expect(said.contains(#""resets":1000"#)); #expect(!said.contains("s1"))
+    #expect(d.lastLook == before)
+    let list = String(decoding: d.answered(ask("GET", "/api/sessions", cookie: t)).body, as: UTF8.self)
+    #expect(list.contains("Opus 5.5")); #expect(list.contains(#""context":72"#)); #expect(d.lastLook > before)
+    // Switched off: no numbers, whatever was there.
+    d.update([sample()], limited: false, usage: .init(on: false, limits: u))
+    #expect(!String(decoding: d.answered(ask("GET", "/api/usage", cookie: t)).body, as: UTF8.self).contains("62"))
+}
+
+@Test func thePageComesInOnePieceAndItsPolicyNamesExactlyThat() throws {
+    let page = PhonePage.whole
+    #expect(!page.contains("/app.js")); #expect(!page.contains("/app.css"))
+    #expect(page.contains("<script>" + PhonePage.js + "</script>")); #expect(page.components(separatedBy: "</script>").count == 2)
+    let head = String(decoding: PhoneDoor.wire(.init(200)), as: UTF8.self)
+    #expect(head.contains("script-src 'self' " + PhonePage.hashes.js)); #expect(!head.contains("unsafe"))
+}

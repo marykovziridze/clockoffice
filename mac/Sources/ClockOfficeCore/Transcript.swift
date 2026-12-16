@@ -291,8 +291,11 @@ public extension Transcript {
 /// Masks what is clearly a secret before text is shown on a glanceable surface or sent for a summary.
 /// Deliberately narrow: only patterns that are secrets with near certainty, so questions stay readable.
 public enum Redactor {
+    /// What stands after "token =" in code without being the secret: a shell variable or command, a call without words in
+    /// it, a closing quote. Masked, it garbled harmless commands and took Allow off the phone.
+    private static let code = #"(?:["']?\$\(|["']?\$\{\w+\}|["']?\$(?-i:[A-Z_][A-Z0-9_]*)(?=["'\s;,)]|$)|[\w.]+\(\)|process\.env\.\w+|["'`)\]]+(?=[\s;,]|$))"#
     static let patterns: [Rx] = [
-        Rx(#"\b(?:password|passwd|pwd|wachtwoord|passphrase|secret|api[_ -]?key|token)\s*(?:is|:|=)\s*[^\s;,]+"#),
+        Rx(##"\b(?:password|passwd|pwd|wachtwoord|passphrase|secret|api[_ -]?key|token)\s*(?:is|:|=)\s*+(?!\##(code))[^\s;,]+"##),
         Rx(#"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}"#, []),
         Rx(#"\bgh[pousr]_[A-Za-z0-9]{8,}"#, []),
         Rx(#"\bAKIA[0-9A-Z]{12,}"#, []),

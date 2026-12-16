@@ -117,6 +117,9 @@ public struct PhoneNudge: Sendable {
     private var last: Date = .distantPast
     public init() {}
 
+    /// Questions the user has had in front of them on the phone: no nudge for those.
+    public mutating func saw(_ keys: [String]) { told.formUnion(keys) }
+
     /// `asking`: what each question is known by, and since when. `idle`: seconds since the Mac was touched.
     public mutating func due(_ asking: [(key: String, since: Date)], idle: TimeInterval, now: Date) -> Bool {
         told.formIntersection(asking.map(\.key))
@@ -142,13 +145,16 @@ extension PhonePage {
       e.notification.close();
       e.waitUntil(self.clients.matchAll({ type: "window" }).then((open) => open.length ? open[0].focus() : self.clients.openWindow("/")));
     });
-    const away = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>ClockOffice</title>
+    const away = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta http-equiv="refresh" content="6"><title>ClockOffice</title>
     <style>:root{color-scheme:light dark}body{margin:0;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:24px;box-sizing:border-box;text-align:center;font:17px/1.4 -apple-system,system-ui;background:#FBF7F8;color:#1D1D1F}
     p{margin:0;max-width:300px}a{color:inherit;font-weight:600;text-decoration:none;padding:12px 24px;border-radius:24px;background:rgba(127,127,127,.16)}@media(prefers-color-scheme:dark){body{background:#262426;color:#F5F5F7}}</style>
     <p>Can’t reach your Mac. It may be asleep, or Tailscale or ClockOffice is off.</p><a href="/">Try again</a></html>`;
+    // The first request after the phone wakes is often lost, and one that hangs left the screen white: asked twice, each
+    // for a few seconds, then the plain line, which tries again by itself.
+    const get = (request, ms) => Promise.race([fetch(request), new Promise((_, no) => setTimeout(() => no(new Error("slow")), ms))]);
     self.addEventListener("fetch", (e) => {
       if (e.request.mode !== "navigate") return;
-      e.respondWith(fetch(e.request).catch(() => new Response(away, { headers: { "Content-Type": "text/html; charset=utf-8" } })));
+      e.respondWith(get(e.request, 3500).catch(() => get(e.request, 5000)).catch(() => new Response(away, { headers: { "Content-Type": "text/html; charset=utf-8" } })));
     });
     """#
 }

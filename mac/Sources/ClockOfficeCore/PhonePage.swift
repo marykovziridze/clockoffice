@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The phone page itself: one screen of HTML, its style and its script, built into the app so nothing is fetched from
@@ -30,6 +31,16 @@ enum PhonePage {
     </html>
     """#
 
+    /// The page as it is sent: its look and its code within it, so one request brings all of it. Apart, a lost one of
+    /// the three left a white screen. The policy names both by their hash; nothing else on the page can run.
+    static let whole = html
+        .replacingOccurrences(of: #"<link rel="stylesheet" href="/app.css">"#, with: "<style>" + css + "</style>")
+        .replacingOccurrences(of: #"<script src="/app.js"></script>"#, with: "<script>" + js + "</script>")
+    static let hashes: (js: String, css: String) = {
+        func name(_ s: String) -> String { "'sha256-" + Data(SHA256.hash(data: Data(s.utf8))).base64EncodedString() + "'" }
+        return (name(js), name(css))
+    }()
+
     static let manifest = #"""
     {"name":"ClockOffice","short_name":"ClockOffice","id":"/","start_url":"/","scope":"/","display":"standalone",
      "background_color":"#FBF7F8","theme_color":"#FBF7F8","icons":[{"src":"/icon.png","sizes":"180x180","type":"image/png"}]}
@@ -37,9 +48,10 @@ enum PhonePage {
 
     static let css = #"""
     :root { color-scheme: light dark; --panel:#FBF7F8; --ink:#1D1D1F; --sub:#66666B; --hair:rgba(0,0,0,.08); --accent:#A8480A;
-      --bubble:rgba(29,29,31,.09); --fill:rgba(29,29,31,.07); --press:rgba(29,29,31,.18); }
+      --bubble:rgba(29,29,31,.09); --fill:rgba(29,29,31,.07); --press:rgba(29,29,31,.18); --out:#C4281C; }
     @media (prefers-color-scheme: dark) { :root { --panel:#262426; --ink:#F5F5F7; --sub:#A8A8AD; --hair:rgba(255,255,255,.10);
-      --accent:#FFA35C; --bubble:rgba(245,245,247,.10); --fill:rgba(245,245,247,.10); --press:rgba(245,245,247,.26); } }
+      --accent:#FFA35C; --bubble:rgba(245,245,247,.10); --fill:rgba(245,245,247,.10); --press:rgba(245,245,247,.26);
+      --out:#FF8A80; } }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html { -webkit-text-size-adjust: 100%; }
     body { margin:0; background:var(--panel); color:var(--ink); font:17px/1.4 -apple-system, system-ui, sans-serif; overscroll-behavior-y:none; }
@@ -84,6 +96,7 @@ enum PhonePage {
     .row.asking .title { font-weight:600; }
     .row.asking .age { color:var(--accent); font-weight:600; }
     .row.done .title { color:var(--sub); }
+    .row.done .line { color:var(--sub); font-size:15px; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
     main > .row:first-of-type { margin-top:8px; }
     .asking + .working, .asking + .done, .working + .done { margin-top:13px; position:relative; }
     .asking + .working::before, .asking + .done::before, .working + .done::before { content:""; position:absolute; top:-7px; left:64px; right:0; height:1px; background:var(--hair); }
@@ -106,6 +119,22 @@ enum PhonePage {
     .ask .says { font-weight:600; white-space:pre-wrap; }
     .foot { color:var(--sub); font-size:15px; margin:22px 0 0; }
     .more { min-height:44px; margin-top:8px; color:var(--sub); font-size:15px; }
+
+    /* What fills up, at the foot: the plan's limits on the list, the context in a session. A small table: what, how much
+       of it is used, and what goes with it. Quiet until a number is 80 or more; red for one thing only, a limit used up. */
+    .facts { display:grid; grid-template-columns:auto auto 1fr; gap:3px 14px; color:var(--sub); font-size:15px; line-height:20px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .facts > :nth-child(3n) { text-align:right; overflow:hidden; text-overflow:ellipsis; }
+    .facts b { font-weight:inherit; }
+    .facts .high b { font-weight:600; color:var(--ink); }
+    .facts .out, .facts .out b { font-weight:600; color:var(--out); }
+    .facts .asof { grid-column:1 / -1; text-align:left; }
+    .dock > * + .facts { margin-top:12px; }
+    /* With the keyboard up the room is for the conversation. */
+    .typing .dock .facts, .typing .dock .next { display:none; }
+    .dock .next { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; margin:-6px 0 6px; font-weight:600; }
+    .dock .next span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .dock .next i { font-style:normal; font-weight:400; color:var(--accent); font-variant-numeric:tabular-nums; }
+    .none { margin:20px 0 0; padding-top:14px; border-top:1px solid var(--hair); color:var(--sub); font-size:15px; }
+    .tell + .none { margin-top:6px; padding-top:0; border-top:0; }
 
     /* The same message box and answers as the Mac's window. */
     .dock { flex:none; width:100%; background:var(--panel); border-top:1px solid var(--hair); max-width:720px; margin:0 auto;
@@ -207,6 +236,9 @@ enum PhonePage {
       let view = "door";        // door | list | session
       let resume = null;        // the session that was open when the page locked
       let openId = null, limit = 8, rows = null, said = null, lastSessions = "", lastSaid = "";
+      let usage = null, lastUsage = "";      // the plan's limits
+      let place = null;         // where the user was reading when they left the app
+      let late = null;          // an answer that did not arrive after the user went on: { id, name, words }
       let length = 0, unreachable = false, busy = false, flying = 0, round = 0, listScroll = 0;
 
       const el = (tag, cls, ...kids) => {
@@ -262,10 +294,12 @@ enum PhonePage {
           const r = await fetch("/api/" + path, {
             method: body === undefined ? "GET" : "POST", cache: "no-store", credentials: "same-origin", signal: stop.signal,
             headers: { "X-ClockOffice": "phone", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-            body: body === undefined ? undefined : JSON.stringify(body) });
-          const data = await r.json().catch(() => ({}));
-          // Tailscale answers itself when ClockOffice is not running.
-          return r.status >= 500 ? null : { status: r.status, data };
+            // An answer on its way goes on when the phone is locked or another app is opened.
+            keepalive: body !== undefined, body: body === undefined ? undefined : JSON.stringify(body) });
+          // Tailscale answers itself when ClockOffice is not running. An answer cut off on the way is none at all.
+          if (r.status >= 500) return null;
+          const data = await r.json();
+          return data && typeof data === "object" ? { status: r.status, data } : null;
         } catch { return null; } finally { clearTimeout(t); flying--; }
       }
 
@@ -316,7 +350,7 @@ enum PhonePage {
           const r = await call("unlock", { passcode: code });
           busy = false; page.classList.remove("checking"); code = "";
           if (view !== "door") return;
-          if (r && r.status === 200) { length = r.data.digits || 0; until = performance.now() + r.data.left * 1000; view = "list"; press = null; draw(); await tick(); reopen(); bellState(); return; }
+          if (r && r.status === 200) { length = r.data.digits || 0; until = performance.now() + r.data.left * 1000; view = "list"; press = null; draw(); await tick(); bellState(); return; }
           if (r && r.data.blocked) return door(null, true);
           say.textContent = !r ? "Can't reach your Mac. It may be asleep, or Tailscale or ClockOffice is off."
             : r.data.left ? `Wrong passcode. ${r.data.left} ${r.data.left === 1 ? "try" : "tries"} left.` : "That didn't work. Try again.";
@@ -337,8 +371,11 @@ enum PhonePage {
       function lockButton() {
         const t = el("span", "left", timeLeft()); t.setAttribute("aria-hidden", "true");
         return button("lock", "Lock now", async () => {
-          const by = timeLeft(), asked = call("lock", {});
+          // An answer still waiting out its undo time goes first; locked, the Mac would not take it.
+          const by = timeLeft(), out = leave();
           forget();
+          if (out) await Promise.race([out, pause(2500)]);
+          const asked = call("lock", {});
           if (!(await asked) && view === "door") door(`Your Mac didn't hear that. It locks by itself within ${by}.`);
         }, "Lock ", t);
       }
@@ -349,7 +386,7 @@ enum PhonePage {
       const trouble = () => unreachable ? el("div", "trouble", "Can't reach your Mac. It may be asleep. This is what it said last.") : null;
 
       function drawList() {
-        const main = el("main", "", trouble());
+        const main = el("main", "", trouble(), late ? el("div", "trouble", `${late.name}: ${late.words}`) : null);
         if (!rows) main.append(el("p", "empty", unreachable ? "" : "Loading…"));
         else if (!rows.length) main.append(el("p", "empty", "No sessions running."));
         else {
@@ -358,15 +395,43 @@ enum PhonePage {
           for (const r of list) {
             const b = button(`row ${r.state}`, null, () => show(r.id), el("span", "project", r.project), dial(r.limited ? "limited" : r.state),
               el("span", "title", r.title), el("span", "age", r.state === "asking" ? age(r.since) : stands(r)));
-            if (r.state === "asking" && r.line !== r.title) b.append(el("span", "line", r.line));
+            if (r.state !== "working" && r.line !== r.title) b.append(el("span", "line", r.line));
             main.append(b);
           }
         }
-        if (rows) { const t = tell(); if (t) main.append(t); }
+        if (rows) { const t = tell(), n = noLimits(); if (t) main.append(t); if (n) main.append(n); }
         const n = (rows || []).filter((r) => r.state === "asking").length;
         const head = !rows ? "ClockOffice" : n ? `${n} need${n === 1 ? "s" : ""} you` : "Nothing needs you";
         app.className = "screen";
-        paint(el("header", "", el("div", "bar", el("div", "who", el("h1", "", head)), lockButton())), main, null);
+        paint(el("header", "", el("div", "bar", el("div", "who", el("h1", "", head)), lockButton())), main, limits());
+      }
+      // "Session", "62% used", "resets 21:30": one row of the table. Only a number of 80 or more stands out, and only the
+      // plan's limits run out in red: a full context is no reason to wait.
+      function fact(name, percent, also, runsOut) {
+        const state = runsOut && percent >= 99.5 ? "high out" : percent >= 80 ? "high" : "";
+        return [el("span", "", name), el("span", state, el("b", "", `${Math.round(percent)}%`), " used"), el("span", state === "high out" ? "out" : "", also)];
+      }
+      // "resets 17:01", in the phone's own time; with its day when that is not today.
+      const clock = (at) => { const d = new Date(at * 1000), t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }); return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString("en-GB", { weekday: "short" }) + " " + t; };
+      const live = (w) => w && (!w.resets || w.resets * 1000 > Date.now()) ? w : null;
+      const known = () => usage && usage.on ? [["Session", live(usage.session)], ["Week", live(usage.week)]].filter((x) => x[1]) : [];
+      function limits() {
+        const all = rows ? known() : [];
+        if (!all.length) return null;
+        // A reading older than a quarter of an hour says so.
+        const old = usage.at && Date.now() / 1000 - usage.at > 900 ? el("div", "asof", `As of ${clock(usage.at)}`) : null;
+        return el("div", "dock", el("div", "facts", ...all.flatMap(([name, x]) => fact(name, x.percent, x.resets ? `resets ${clock(x.resets)}` : "", true)), old));
+      }
+      // Why there are none: the last words of the list, where they are found once and are in nobody's way after.
+      function noLimits() {
+        if (!usage || known().length) return null;
+        return el("p", "none", usage.on ? "Usage limits show once a session on your Mac reports them."
+          : "Usage limits are off. On your Mac, right-click the ClockOffice icon and switch on “Show usage and model”.");
+      }
+      // When the used-up limit starts again: the later one, when both are used up.
+      function resets() {
+        const at = usage ? [live(usage.session), live(usage.week)].filter((x) => x && x.percent >= 99.5 && x.resets).map((x) => x.resets) : [];
+        return at.length ? clock(Math.max(...at)) : null;
       }
       const stands = (r) => r.limited ? "out of limit" : r.state === "working" ? "working" : r.state === "done" ? `done ${age(r.since)}` : `Waiting ${age(r.since)}`;
 
@@ -426,28 +491,32 @@ enum PhonePage {
 
       const wasOpen = "clockoffice-open";
       function reopen() {
+        // Kept until the list is there: a first request lost on the way forgot which session was open.
+        if (!rows) return;
         const id = resume; resume = null;
         if (id && view === "list" && (rows || []).some((r) => r.id === id)) show(id);
       }
       function show(id) {
-        listScroll = scroll.scrollTop; dropDock();
+        listScroll = scroll.scrollTop; dropDock(); resume = place = null;
         view = "session"; openId = id; limit = 8; said = null; lastSaid = ""; round++; take(id);
+        if (late) { if (late.id === id) problem = late.words; late = null; }
         // Opened again after a lock, the step back to the list is there already.
         if (!history.state || !history.state.session) history.pushState({ session: true }, "");
         draw(); scroll.scrollTop = 0; tick(true);
       }
       function back() {
         if (view !== "session") return;
-        dropDock(); view = "list"; openId = null; said = null; lastSaid = ""; round++; draw(); scroll.scrollTop = listScroll;
+        place = null; dropDock(); view = "list"; openId = null; said = null; lastSaid = ""; round++; draw(); scroll.scrollTop = listScroll;
       }
       window.addEventListener("popstate", back);
 
       function drawSession() {
         const r = (rows || []).find((x) => x.id === openId);
-        const now = JSON.stringify([openId, !!rows, r && { ...r, since: 0, mark: 0 }, said, unreachable, sent && [sent.id, sent.text, sent.n, sent.after], limit]);
+        const now = JSON.stringify([openId, !!rows, r && { ...r, since: 0, mark: 0 }, said, unreachable && !(rows && said), r && r.limited && resets(), sent && [sent.id, sent.text, sent.n, sent.after], limit]);
         const same = now === mainKey && scroll.parentNode === app; mainKey = now;
         const main = same ? null : el("main", "", trouble());
-        if (same) { /* as it stands */ }
+        // The line about the Mac comes and goes by itself: drawn anew with the rest, it took the keyboard away.
+        if (same) { const m = scroll.firstChild, old = m.querySelector(":scope > .trouble"); if (old && !unreachable) old.remove(); else if (!old && unreachable) m.prepend(trouble()); }
         else if (!rows) main.append(el("p", "empty", unreachable ? "" : "Loading…"));
         else if (!r) main.append(el("p", "empty", "This session has ended."));
         else {
@@ -460,9 +529,10 @@ enum PhonePage {
           if (r.ask && r.ask.kind === "questions") main.append(el("div", "ask", ...questions(r.ask)));
           else if (r.ask && r.ask.kind === "plan") main.append(el("div", "ask said", el("div", "says", "Approve this plan?"), ...blocks(r.ask.plan || "")));
           else if (r.ask) {
-            main.append(el("div", "ask", el("div", "says", `Allow ${r.ask.tool}?`), ...r.ask.parts.map((p) => el("div", "part", el("div", "name", p.name.replace(/_/g, " ")), el("pre", "", p.text)))));
+            main.append(el("div", "ask", el("div", "says", `Allow ${r.ask.tool}?`), ...r.ask.parts.map((p) => el("div", "part", el("div", "name", p.name.replace(/_/g, " ")), el("pre", "", p.text))),
+              r.ask.more ? el("p", "foot", r.ask.more === 1 ? "One more request after this one" : `${r.ask.more} more requests after this one`) : null));
           } else if (r.question) main.append(el("div", "ask", el("div", "says", r.question)));
-          if (r.limited) main.append(el("p", "foot", "Waits until your plan's limit resets."));
+          if (r.limited) main.append(el("p", "foot", resets() ? `Waits until ${resets()}, when your plan's limit resets.` : "Waits until your plan's limit resets."));
         }
         const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg"), line = document.createElementNS("http://www.w3.org/2000/svg", "path");
         for (const [x, v] of Object.entries({ viewBox: "0 0 12 20", width: 11, height: 19, "aria-hidden": "true" })) arrow.setAttribute(x, v);
@@ -471,13 +541,15 @@ enum PhonePage {
         const s = r ? stands(r) : "";
         app.className = r ? "screen " + r.state : "screen";
         paint(el("header", "session", el("div", `bar ${r ? r.state : ""}`, button("back", "Back to all sessions", () => history.back(), arrow), r ? dial(r.limited ? "limited" : r.state) : null,
-          el("div", "who", el("h1", "", r ? r.title : "Ended"), r ? el("div", "stands", s[0].toUpperCase() + s.slice(1)) : null), lockButton())), main, dockFor(r));
+          el("div", "who", el("h1", "", r ? r.title : rows ? "Ended" : ""), r ? el("div", "stands", s[0].toUpperCase() + s.slice(1)) : null), lockButton())), main, dockFor(r));
       }
 
       // The header and the conversation are drawn anew; the message box stays the same element, so typing goes on.
       function paint(head, main, below) {
-        const was = scroll.scrollTop;
+        const was = scroll.scrollTop, on = document.activeElement, n = main && on && on.tagName === "TEXTAREA" ? [...scroll.querySelectorAll("textarea")].indexOf(on) : -1;
         if (main) scroll.replaceChildren(main);
+        // Other words for a question were being typed: the new field takes over where the old one was.
+        if (n >= 0) { const t = scroll.querySelectorAll("textarea")[n]; if (t) { const [a, b] = [on.selectionStart, on.selectionEnd]; t.focus({ preventScroll: true }); t.setSelectionRange(a, b); } }
         if (scroll.parentNode === app && (below ? below.parentNode === app : app.children.length === 2)) app.children[0].replaceWith(head);
         else app.replaceChildren(...[head, scroll, below].filter(Boolean));
         scroll.scrollTop = was;
@@ -506,8 +578,15 @@ enum PhonePage {
         try { if (Object.keys(out).length) localStorage.setItem(box64, JSON.stringify(out)); else localStorage.removeItem(box64); } catch { /* kept in the page then */ }
       }
       function take(id) { const d = kept.get(id); if (d) { draft = d.text; began = d.began || null; quiz = d.quiz || null; files = d.files || []; for (const f of files) if (f.state === "failed") put(f); } }
+      // An answer waiting out its undo time, when the user goes elsewhere: they pressed it and did not take it back, so
+      // it goes out now. It used to be dropped without a word.
+      function leave() {
+        if (!going) return null;
+        const { run, timer } = going; clearTimeout(timer); going = null;
+        return run();
+      }
       function dropDock() {
-        if (going) clearTimeout(going.timer);
+        leave();
         keep(openId);
         dock = null; dockKey = draft = problem = mainKey = ""; began = going = sent = quiz = null; files = [];
       }
@@ -517,11 +596,15 @@ enum PhonePage {
         // An answer waiting out its undo time belongs to the question it was pressed on.
         if (going && going.about !== (r.ask ? r.ask.id : r.mark)) { clearTimeout(going.timer); going = null; problem = "Not sent: this session moved on before your answer went out."; }
         const key = JSON.stringify([r.id, r.ask, asks ? r.mark : 0, r.options, r.canType, r.why, problem, going && going.label]);
-        if (dock && key === dockKey) return dock;
+        // These change while the user types: they are put in place by themselves, the box stays as it is.
+        if (dock && key === dockKey) {
+          for (const [cls, n] of [[".next", next(r)], [".facts", context(r)]]) { const old = dock.querySelector(cls); if (old && n) old.replaceWith(n); else if (old) old.remove(); else if (n) dock[cls === ".next" ? "prepend" : "append"](n); }
+          return dock;
+        }
         const typing = dock && document.activeElement && dock.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA";
         dockKey = key;
-        const d = el("div", "dock", problem ? el("p", "problem", problem) : null);
-        if (problem) d.firstChild.setAttribute("role", "alert");
+        const bad = problem ? el("p", "problem", problem) : null, d = el("div", "dock", next(r), bad);
+        if (bad) bad.setAttribute("role", "alert");
         if (going) d.append(el("div", "going", el("span", "", going.label), button("", null, () => { clearTimeout(going.timer); going = null; redock(); }, "Undo")));
         else if (r.ask && r.ask.kind === "questions") {
           if (!r.ask.whole) d.append(el("p", "why", r.why || "This can't be shown here in full. Answer it on your Mac."));
@@ -534,6 +617,8 @@ enum PhonePage {
           if (r.ask.whole) d.append(el("div", "two", no, button("yes", null, () => soon("Approving…", r.ask.id, () => act("decide", { id: r.id, ask: r.ask.id, allow: true })), "Approve")));
           else d.append(el("p", "why", "This can't be shown here in full, so approve it on your Mac."));
           d.append(box(r, "What should change?", (text, was) => act("feedback", { id: r.id, ask: r.ask.id, text }, text, was)));
+        } else if (r.ask && !r.ask.id) {
+          d.append(el("p", "why", r.why || "Allow or deny this one on your Mac."));
         } else if (r.ask) {
           const decide = (allow) => act("decide", { id: r.id, ask: r.ask.id, allow });
           const no = button("", null, () => decide(false), "Deny");
@@ -549,9 +634,22 @@ enum PhonePage {
             d.append(p);
           }
         }
+        const about = context(r); if (about) d.append(about);
         dock = d;
         if (typing) setTimeout(() => { const t = d.querySelector("textarea"); if (t) t.focus(); });
         return d;
+      }
+      // This one has what it needs and another waits: straight there. Never by itself, or a second tap would answer a
+      // question the user has not read.
+      function next(r) {
+        if (r.state === "asking") return null;
+        const n = (rows || []).filter((x) => x.state === "asking" && x.id !== r.id).sort((a, b) => a.since - b.since)[0];
+        return n ? button("next", null, () => show(n.id), el("span", "", "Next: ", n.title), el("i", "", age(n.since))) : null;
+      }
+      // The context and the model that has it, as the list has the plan's limits.
+      function context(r) {
+        const full = r.context !== undefined && r.context !== null;
+        return full ? el("div", "facts", ...fact("Context", r.context, r.model || "", false)) : r.model ? el("div", "facts", el("span", "", r.model)) : null;
       }
       // A question dialog: its answers as rows to tick, and room for other words. Sent all at once.
       function questions(ask) {
@@ -591,7 +689,7 @@ enum PhonePage {
       // As on the Mac: a press goes out after four seconds, so a slip can be taken back.
       function soon(label, about, run) {
         problem = "";
-        going = { label, about, timer: setTimeout(() => { going = null; redock(); run(); }, 4000) };
+        going = { label, about, run, timer: setTimeout(() => { going = null; redock(); run(); }, 4000) };
         redock();
       }
       // Files that go along. A picture is made smaller on the phone first; each goes to the Mac as soon as it is added.
@@ -599,7 +697,25 @@ enum PhonePage {
       picker.accept = "image/*,.pdf,.txt,.md,.csv,.json,.rtf,.docx,.xlsx,.pptx";
       document.body.append(picker);
       let strip = null, refit = () => {};
-      picker.addEventListener("change", () => { const list = [...picker.files]; picker.value = ""; add(list); });
+      let pickFor = null;       // the session the picker was opened in: the page may lock while the user chooses
+      picker.addEventListener("change", async () => {
+        const list = [...picker.files], id = pickFor; picker.value = "";
+        if (view === "session" && openId === id) return add(list);
+        if (!id) return;
+        // Kept with that session's draft; they go to the Mac when it is opened again (`take`).
+        const had = kept.get(id) || { text: "", began: null, quiz: null, files: [] }, more = [];
+        for (const given of list.slice(0, 4 - had.files.length)) { const f = await ready4(given); if (f.blob.size <= 8 * 1048576) more.push({ ...f, state: "failed" }); }
+        if (openId === id) { files.push(...more); more.forEach(put); keep(id); }
+        else kept.set(id, { ...had, files: [...had.files, ...more], at: Date.now() });
+      });
+      // A file as it goes to the Mac; a picture made smaller.
+      async function ready4(given) {
+        const f = { name: given.name || "picture.jpg", blob: given, canvas: null, id: null, state: "going" };
+        if (given.type.startsWith("image/")) {
+          try { const s = await smaller(given); f.canvas = s.canvas; f.blob = s.blob; f.name = "picture.jpg"; } catch { /* as it is, then */ }
+        }
+        return f;
+      }
       async function smaller(blob) {
         const im = await createImageBitmap(blob), k = Math.min(1, 2000 / Math.max(im.width, im.height)), c = el("canvas");
         c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
@@ -612,9 +728,7 @@ enum PhonePage {
           if (files.length >= 4) { tellIn("Four files at a time."); break; }
           const f = { name: given.name || "picture.jpg", blob: given, canvas: null, id: null, state: "going" };
           files.push(f); drawStrip();
-          if (given.type.startsWith("image/")) {
-            try { const s = await smaller(given); f.canvas = s.canvas; f.blob = s.blob; f.name = "picture.jpg"; } catch { /* as it is, then */ }
-          }
+          Object.assign(f, await ready4(given));
           if (f.blob.size > 8 * 1048576) { files = files.filter((x) => x !== f); tellIn("That file is larger than 8 MB."); drawStrip(); continue; }
           put(f);
         }
@@ -674,12 +788,13 @@ enum PhonePage {
           if (found.length) { e.preventDefault(); add(found); }
         });
         // The phone's own choice of photo, camera or file. A copied picture is pasted in the field, as words are.
-        const plus = button("plus", "Add a photo or a file", () => picker.click(), icon("0 0 20 20", 20, "M10 4v12M4 10h12"));
+        const plus = button("plus", "Add a photo or a file", () => { pickFor = openId; picker.click(); }, icon("0 0 20 20", 20, "M10 4v12M4 10h12"));
         strip = el("div", "strip"); refit = fit; drawStrip();
         return el("div", "box", strip, t, el("div", "tools", plus, go));
       }
       async function act(path, body, words, was) {
         problem = "";
+        const name = ((rows || []).find((x) => x.id === body.id) || {}).title || "Session";
         const mine = path === "reply" || path === "feedback", along = was && was.files || [];
         if (mine) sent = { id: body.id, text: words, after: lastYou(), n: along.length, shots: along.map((f) => f.canvas).filter(Boolean) };
         redock(); toEndNow();
@@ -689,10 +804,16 @@ enum PhonePage {
         // is for the one on screen by then: the user has read why, and sees it.
         if (!fine && mine) {
           const again = r && r.status === 200 ? null : was;
-          if (here) { if (!draft && !files.length) { draft = words; files = along; began = again; dockKey = ""; keep(openId); } }
-          else if (!kept.has(body.id)) { kept.set(body.id, { text: words, began: again, quiz: null, files: along, at: Date.now() }); store(); }
+          // What was being typed meanwhile stands below them; together they answer what is on screen when they are sent.
+          const join = (now, old) => ({ text: now.text.trim() ? words + (words ? "\n\n" : "") + now.text : words, files: [...along, ...now.files.filter((f) => !along.includes(f))], began: now.text.trim() || now.files.length ? null : old });
+          if (here) { const j = join({ text: draft, files }, again); draft = j.text; files = j.files; began = j.began; dockKey = ""; keep(openId); }
+          else { const k = kept.get(body.id) || { text: "", files: [], quiz: null }; kept.set(body.id, { ...k, ...join(k, again), at: Date.now() }); store(); }
         }
-        if (!here) return;
+        if (!here) {
+          // The user has gone on: what did not arrive is said on the list, or in that session when it is opened.
+          if (!fine) { late = { id: body.id, name, words: r && r.data.problem || (r && r.status === 401 ? "Not sent: the page had locked." : "Can't reach your Mac. Look whether it arrived before you send it again.") }; if (view === "list") draw(); }
+          return;
+        }
         if (r && r.status === 401) return forget("Locked again. Enter your passcode.");
         if (!fine) { sent = null; problem = r && r.data.problem || "Can't reach your Mac. Look whether it arrived before you send it again."; }
         else if (path === "answers") { quiz = null; keep(openId); }
@@ -844,8 +965,9 @@ enum PhonePage {
       async function tick(toEnd) {
         if (view === "door" || document.hidden) return;
         const mine = ++round, id = openId, wanted = limit;
-        const list = await call("sessions");
+        let [list, plan] = await Promise.all([call("sessions"), call("usage")]);
         if (mine !== round) return;
+        if (list && list.status === 200 && !Array.isArray(list.data)) list = null;
         if (list && list.status !== 200) return forget("Locked again. Enter your passcode.");
         let words = null;
         if (list && id) {
@@ -853,17 +975,26 @@ enum PhonePage {
           if (mine !== round) return;
           if (words && words.status === 401) return forget("Locked again. Enter your passcode.");
         }
+        if (words && words.status === 200 && !Array.isArray(words.data)) words = null;
+        const use = plan && plan.status === 200 ? JSON.stringify({ ...plan.data, at: Math.floor((plan.data.at || 0) / 300) }) : lastUsage;
         const gone = !list || (id && !words), a = list ? JSON.stringify(list.data) : lastSessions;
         const b = words && words.status === 200 ? JSON.stringify(words.data) : lastSaid;
-        if (a === lastSessions && b === lastSaid && gone === unreachable && !toEnd) return;
+        if (a === lastSessions && b === lastSaid && gone === unreachable && use === lastUsage && !toEnd && !place && !resume) return;
         const fromEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight;
         const earlier = said && words && words.status === 200 && said.length && words.data.length > said.length && words.data[0].id !== said[0].id;
         unreachable = gone; lastSessions = a; lastSaid = b;
+        if (plan && plan.status === 200) { usage = plan.data; lastUsage = use; }
         if (list) rows = list.data;
         if (words && words.status === 200) said = words.data;
         draw();
         if (view === "session" && (toEnd || fromEnd < 80)) toEndNow();
         else if (earlier) scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - fromEnd;
+        // Back from another app: where the user was reading, once there is something to read.
+        if (place && rows && (view === "list" || said)) {
+          if (place.id === openId) { if (view === "session" && place.atEnd) toEndNow(); else scroll.scrollTop = place.top; }
+          place = null;
+        }
+        if (resume && view === "list") reopen();
       }
 
       const glass = window.visualViewport;
@@ -890,34 +1021,45 @@ enum PhonePage {
       }, 500);
       setInterval(() => { if (!flying) tick(); }, 4000);
 
+      let looks = 0;            // only the latest look counts: an old one that timed out locked a page that worked again
       async function look() {
-        const r = await call("state");
+        const mine = ++looks;
+        // The first request after the phone wakes is often lost: a short wait, then once more.
+        const r = await call("state", undefined, 3500) || (mine === looks ? await call("state", undefined, 7000) : null);
+        if (mine !== looks || document.hidden) return;
         if (r && r.status === 200 && view === "door" && !busy && length !== r.data.digits) { length = r.data.digits; if (!code && !r.data.blocked) door(); }
+        if (busy) return;
         if (r && r.status === 200 && r.data.unlocked) {
           until = performance.now() + r.data.left * 1000;
           if (view === "door") view = "list";
           if (view === "list") draw();
-          await tick(view === "session");
-          if (resume && view === "list") reopen();
+          await tick(view === "session" && !place);
           if (bell === "none") bellState();
         } else if (r && r.status === 403) forget("This phone isn't signed in to your own Tailscale account.");
         else if (r) { if (view !== "door" || r.data.blocked) forget(); if (r.data.blocked) door(null, true); }
         else if (view !== "door") forget("Can't reach your Mac, so the page locked itself.");
-        else if (!busy) door("Can't reach your Mac. It may be asleep, or Tailscale or ClockOffice is off.");
+        else if (!busy && !code) door("Can't reach your Mac. It may be asleep, or Tailscale or ClockOffice is off.");
       }
       // Covered and emptied while away, so the picture the phone keeps of open apps shows nothing.
       document.addEventListener("visibilitychange", async () => {
         if (document.hidden) {
-          document.body.classList.add("covered"); round++;
-          // Nothing of a session stays in the page meanwhile; a half-typed reply does. An answer not yet out is not sent.
-          if (view !== "door") { if (going) { clearTimeout(going.timer); going = null; } rows = said = null; lastSessions = lastSaid = ""; app.replaceChildren(); clearPictures(); mainKey = ""; dock = null; dockKey = ""; }
+          document.body.classList.add("covered"); round++; looks++;
+          // Nothing of a session stays in the page meanwhile; a half-typed reply does. An answer pressed just now goes out.
+          if (view !== "door") {
+            if (!place && (view === "list" ? rows : said)) place = { id: openId, top: scroll.scrollTop, atEnd: scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80 };
+            leave(); rows = said = null; lastSessions = lastSaid = ""; app.replaceChildren(); clearPictures(); mainKey = ""; dock = null; dockKey = ""; }
           return;
         }
-        if (view !== "door") await look();
-        document.body.classList.remove("covered");
+        shownAgain();
       });
+      // Uncovered at once, with the page's own frame on it: the cover used to wait for the Mac, a white screen for as long
+      // as that took, and for good when an answer came back broken.
+      function shownAgain() {
+        try { if (view !== "door") draw(); } finally { document.body.classList.remove("covered"); }
+        look();
+      }
       window.addEventListener("pagehide", () => document.body.classList.add("covered"));
-      window.addEventListener("pageshow", () => { if (!document.hidden && view === "door") document.body.classList.remove("covered"); });
+      window.addEventListener("pageshow", (e) => { if (document.hidden) return; if (e.persisted) shownAgain(); else document.body.classList.remove("covered"); });
 
       try { const w = JSON.parse(localStorage.getItem(wasOpen) || "null"); localStorage.removeItem(wasOpen); if (w && Date.now() - w.at < 6e5) resume = w.id; } catch { /* the list, then */ }
       door(); look();
