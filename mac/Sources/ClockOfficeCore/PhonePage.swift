@@ -66,6 +66,8 @@ enum PhonePage {
     .dial .shine { opacity:.3; animation:breathe 3.2s ease-in-out infinite; }
     @keyframes turn { from { transform:rotate(66deg) } to { transform:rotate(426deg) } }
     @keyframes breathe { 50% { opacity:1 } }
+    /* The Mac does not answer: every dial stands where it stood when it last did. */
+    .adrift .dial .hand, .adrift .dial .shine { animation-play-state:paused; }
 
     /* The screen is exactly what the keyboard leaves free: header, conversation, message box, as in a chat app. */
     .screen { position:fixed; left:0; right:0; top:var(--top, 0px); height:var(--high, 100dvh); display:flex; flex-direction:column; }
@@ -135,6 +137,9 @@ enum PhonePage {
     .dock > * + .facts { margin-top:12px; }
     /* With the keyboard up the room is for the conversation. */
     .typing .dock .facts, .typing .dock .next { display:none; }
+    /* The line about the Mac is the one fact that stays over the keyboard: a reply would not go. */
+    .facts .gone { color:var(--ink); } .facts .gone + span { color:var(--ink); font-weight:600; }
+    .typing .dock .facts.adrift { display:grid; margin-top:8px; } .typing .dock .facts.adrift > :nth-child(n+4) { display:none; }
     .dock .next { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; margin:-8px 0 4px; font-weight:600; }
     .dock .next span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .dock .next i { font-style:normal; font-weight:400; color:var(--accent); font-variant-numeric:tabular-nums; }
     .none { margin:20px 0 0; padding-top:14px; border-top:1px solid var(--hair); color:var(--sub); font-size:15px; }
@@ -216,12 +221,21 @@ enum PhonePage {
     .door .dial { width:84px; height:84px; }
     .door p { margin:26px 0 0; max-width:300px; min-height:2.8em; display:flex; align-items:center; justify-content:center; }
     .door small { margin-top:26px; color:var(--sub); font-size:15px; max-width:280px; }
-    .lost h1 { margin:26px 0 0; font-size:22px; line-height:1.25; font-weight:700; letter-spacing:-.01em; }
-    .lost .when { min-height:0; margin-top:6px; color:var(--sub); font-size:15px; }
-    .lost ul { list-style:none; width:100%; max-width:320px; margin:28px 0 30px; padding:0; text-align:left; border-top:1px solid var(--hair); }
-    .lost li { padding:13px 0; border-bottom:1px solid var(--hair); }
-    .lost .again { min-width:180px; min-height:50px; padding:0 24px; border-radius:25px; background:var(--ink); color:var(--panel); font-weight:600; text-align:center; }
-    .lost .again:active { opacity:.6; } .lost .again:disabled { opacity:.45; }
+    .lost h1 { margin:44px 0 0; font-size:22px; line-height:1.25; font-weight:700; letter-spacing:-.01em; }
+    .lost .when { min-height:0; margin-top:10px; color:var(--sub); font-size:15px; font-variant-numeric:tabular-nums; }
+    /* The clock stopped when the Mac last answered: both hands stand at that time, and the caption under the title
+       reads it out. Its two orange marks light up each time the page asks again, and at no other time. */
+    .door.lost { justify-content:flex-start; padding-top:calc(env(safe-area-inset-top) + 10vh); }
+    .lost .dial { width:min(200px, 50vw); height:min(200px, 50vw); }
+    .lost .dial .mark { opacity:.35; }
+    .lost.trying .dial .mark { animation:ask 1.8s ease-out; }
+    .lost .dial.turns .hand { animation:turn 3.6s linear infinite; }
+    @keyframes ask { 12% { opacity:1 } 100% { opacity:.35 } }
+    /* What to do, as the limits are set under a list: where on the left, what on the right. */
+    .checks { display:grid; grid-template-columns:auto auto; justify-content:center; gap:14px 20px; margin:48px 0 0; text-align:left; }
+    .checks .where { color:var(--sub); white-space:nowrap; }
+    .lost .again { min-height:44px; margin-top:40px; padding:0 14px; font-weight:600; text-align:center; }
+    .lost .again:active { opacity:.6; } .lost .again:disabled { color:var(--sub); }
     .dots { display:flex; gap:20px; height:14px; margin:6px 0 34px; justify-content:center; }
     .dots i { width:13px; height:13px; border-radius:50%; border:1.5px solid var(--ink); }
     .dots i.on { background:var(--ink); }
@@ -236,8 +250,8 @@ enum PhonePage {
     .keys .w:active { opacity:.4; }
     .keys .dim { color:var(--sub); opacity:.6; }
     .keys button[hidden] { display:block; visibility:hidden; }
-    @media (max-height: 640px) { .door .dial { display:none } .keys { gap:8px 22px; } .dots { margin-bottom:20px; } }
-    @media (prefers-reduced-motion: reduce) { .dial *, .dots, .think i { animation:none !important } .think i { opacity:.7 } .dial .shine { opacity:.8 } }
+    @media (max-height: 640px) { .door .dial { display:none } .door.lost .dial { display:block } .door.lost { padding-top:calc(env(safe-area-inset-top) + 5vh); } .lost h1 { margin-top:32px; } .checks { margin-top:32px; } .lost .again { margin-top:24px; } .keys { gap:8px 22px; } .dots { margin-bottom:20px; } }
+    @media (prefers-reduced-motion: reduce) { .dial *, .dots, .think i { animation:none !important } .think i { opacity:.7 } .dial .shine { opacity:.8 } .lost .dial .mark { opacity:1 } }
     """#
 
     static let js = #"""
@@ -283,7 +297,7 @@ enum PhonePage {
 
       // The app's dial by its own measures (DialView): 30 marks, 5 of them batons, one hand, one hub. "plain" is the
       // face of the app's icon, without a ring: on the locked page no colour may say anything about a session.
-      function dial(state) {
+      function dial(state, stopped) {
         const ns = "http://www.w3.org/2000/svg", plain = state === "plain", c = colours[state];
         const s = document.createElementNS(ns, "svg"), k = 0.688 / 400;
         const add = (to, tag, at) => { const n = document.createElementNS(ns, tag); for (const x in at) n.setAttribute(x, at[x]); to.append(n); return n; };
@@ -297,12 +311,18 @@ enum PhonePage {
         if (!plain) { add(s, "circle", { r: 1, fill: c }); add(s, "circle", { r: .8, fill: "#fff" }); }
         const ink = plain ? "currentColor" : "#111214";
         for (let d = 0; d < 360; d += 12) {
-          if (d % 72 === 0) bar(s, 280, 400, plain ? 34 : 42, d, plain && (d === 72 || d === 288) ? "#F27A1A" : ink);
+          if (d % 72 === 0) { const b = bar(s, 280, 400, plain ? 34 : 42, d, plain && (d === 72 || d === 288) ? "#F27A1A" : ink); if (plain && (d === 72 || d === 288)) b.setAttribute("class", "mark"); }
           else bar(s, 356, 400, plain ? 11 : 15, d, "#B4B8BD");
         }
         const hand = add(s, "g", { class: "hand" }), own = !plain && state !== "working", tint = own ? c : ink;
         bar(hand, -75, 250, own ? 46 : plain ? 26 : 32, 0, tint);
         add(s, "circle", { r: (own ? 52 : plain ? 34 : 42) * k, fill: tint });
+        // A stopped clock tells its time: an hour hand under the one hand, both where they stood then.
+        if (stopped) {
+          const t = new Date(stopped * 1000), hour = add(s, "g", { class: "hand hour" });
+          bar(hour, 0, 158, 40, 0, ink); s.insertBefore(hour, hand);
+          hand.style.transform = `rotate(${t.getMinutes() * 6}deg)`; hour.style.transform = `rotate(${(t.getHours() % 12) * 30 + t.getMinutes() / 2}deg)`;
+        }
         return s;
       }
 
@@ -312,7 +332,7 @@ enum PhonePage {
       };
 
       // The way to the Mac. Null means it did not answer.
-      let met = 0;
+      let met = 0, heard = 0;
       async function call(path, body, patience = 9000) {
         flying++;
         const stop = new AbortController(), t = setTimeout(() => stop.abort(), patience);
@@ -325,6 +345,7 @@ enum PhonePage {
           // Tailscale answers itself when ClockOffice is not running. An answer cut off on the way is none at all.
           if (r.status >= 500) return null;
           const data = await r.json();
+          heard = Date.now(); answered();
           if (Date.now() - met > 60000) { met = Date.now(); try { localStorage.setItem(metAt, String(Math.floor(met / 1000))); } catch { /* not kept, then */ } }
           return data && typeof data === "object" ? { status: r.status, data } : null;
         } catch { return null; } finally { clearTimeout(t); flying--; }
@@ -335,32 +356,92 @@ enum PhonePage {
         // The session that was open is opened again after the passcode.
         if (view === "session") resume = openId;
         dropDock(); clearPictures();
-        until = 0; rows = said = openId = null; lastSessions = lastSaid = ""; round++;
+        until = 0; rows = said = openId = null; lastSessions = lastSaid = ""; round++; adrift(false);
         view = "door"; app.className = ""; door(message);
       }
 
       // The locked page: dots and a number pad, as the phone's own. It draws no field, so no keyboard comes up.
       // `length` is how many digits the passcode has; known, the last digit is the Enter.
       let code = "", press = null;
-      // The Mac does not answer: what to look at, in the order it is most often the cause. Asked again by itself every few
-      // seconds; the page goes on where it was as soon as there is an answer.
+      // The Mac does not answer. The app's dial becomes a stopped clock, at the time it last did; under it, what to
+      // do, in the order it is most often the cause. Asked again by itself every few seconds, and
+      // the two orange marks light up each time; the page goes on where it was as soon as there is an answer.
       let lost = false;
-      const metAt = "clockoffice-met";
+      const metAt = "clockoffice-met", calm = matchMedia("(prefers-reduced-motion: reduce)");
+      // What the Mac said before it went, when it could and this page was open to hear it (`listen`): { why: "restarting" |
+      // "asleep", at: seconds }. A restart that takes longer than a minute is no longer believed.
+      const partingAt = "clockoffice-parting";
+      // One question is always with the Mac, and it answers the moment it is about to sleep or to restart.
+      let listening = null;
+      async function listen() {
+        if (listening || document.hidden) return;
+        const mine = listening = new AbortController(), t = setTimeout(() => mine.abort(), 70000); let soon = 4000;
+        try {
+          const r = await fetch("/api/parting", { cache: "no-store", credentials: "same-origin", signal: mine.signal, headers: { "X-ClockOffice": "phone" } });
+          const d = r.status === 200 ? await r.json() : {};
+          if (d.why === "asleep" || d.why === "restarting") localStorage.setItem(partingAt, JSON.stringify({ why: d.why, at: Math.floor(Date.now() / 1000) }));
+          else if (r.status === 200) soon = 100;
+        } catch { /* asked again */ }
+        clearTimeout(t);
+        if (listening === mine) { listening = null; setTimeout(listen, soon); }
+      }
+      // It answers again some time after it said so: that is over.
+      function answered() { try { const p = JSON.parse(localStorage.getItem(partingAt) || "null"); if (p && Date.now() / 1000 - p.at > 5) localStorage.removeItem(partingAt); } catch { /* not kept, then */ } }
+      function parting() {
+        try {
+          const p = JSON.parse(localStorage.getItem(partingAt) || "null");
+          return p && (p.why === "asleep" || (p.why === "restarting" && Date.now() / 1000 - p.at < 60)) ? p : null;
+        } catch { return null; }
+      }
       function away() {
         if (lost && view === "door") return tried(false);
         if (view !== "door") forget();
         lost = true; press = null; code = "";
         let met = null; try { met = Number(localStorage.getItem(metAt)) || null; } catch { /* not known, then */ }
-        const offline = navigator.onLine === false, again = button("again", null, () => { tried(true); look(); }, "Try again");
-        const when = met ? el("p", "when", `Last reached ${clock(met)}`) : null, h = el("h1", "", offline ? "Your phone is offline" : "Can’t reach your Mac");
+        const offline = navigator.onLine === false, told = offline ? null : parting(), why = told && told.why;
+        const again = why === "restarting" ? null : button("again", null, () => { tried(true); look(); }, "Try again");
+        const h = el("h1", "", offline ? "Your phone is offline" : why === "restarting" ? "ClockOffice is restarting" : why === "asleep" ? "Your Mac is asleep" : "Can’t reach your Mac");
+        const at = why === "asleep" ? told.at : met;
+        const when = why === "restarting" ? "Back in a few seconds" : why === "asleep" ? `Since ${clock(at)}` : met ? `Last reached ${clock(met)}` : null;
+        const checks = offline ? [["On this phone", "turn on Wi-Fi or mobile data"]] : why === "restarting" ? []
+          : why ? [["On your Mac", "wake it and plug it in"]] : [["On your Mac", "wake it, open ClockOffice"], ["On this phone", "turn on Tailscale"]];
+        // Restarting, it is at work, as a session's dial is: one hand, turning.
+        const face = dial("plain", why === "restarting" ? null : at);
+        if (why === "restarting") face.classList.add("turns");
         h.setAttribute("role", "status");
         app.className = "";
-        app.replaceChildren(el("div", "door lost", dial("plain"), h, when,
-          el("ul", "", ...(offline ? ["Turn on Wi-Fi or mobile data"] : ["Wake your Mac, and plug it in", "Turn on Tailscale on this phone", "Open ClockOffice on your Mac"]).map((t) => el("li", "", t))), again));
+        app.replaceChildren(el("div", "door lost", face, h, when ? el("p", "when", when) : null,
+          checks.length ? el("div", "checks", ...checks.flatMap(([where, what]) => [el("span", "where", where), el("span", "", what)])) : null, again));
         window.scrollTo(0, 0);
       }
       function tried(now) { const b = document.querySelector(".lost .again"); if (b) { b.disabled = now; b.textContent = now ? "Trying…" : "Try again"; } }
+      // One question to the Mac, one glow of the marks.
+      function asks() { const d = document.querySelector(".lost"); if (d) { d.classList.remove("trying"); void d.offsetWidth; d.classList.add("trying"); } }
+      // The Mac answers again. The stopped clock winds on to where the app's own hand rests and moves to its place
+      // over the passcode, which comes in under it. `old` is the clock as it stood: where, and its hands.
+      function stood() {
+        const d = document.querySelector(".lost .dial"), hands = d ? d.querySelectorAll(".hand") : [];
+        if (!d || calm.matches || !d.animate) return null;
+        const turn = (e) => { const m = new DOMMatrix(getComputedStyle(e).transform); return (Math.atan2(m.b, m.a) * 180 / Math.PI + 360) % 360; };
+        return { box: d.getBoundingClientRect(), hour: hands.length > 1 ? hands[0] : null, angles: [...hands].map(turn) };
+      }
+      function wind(old, page) {
+        const d = page.querySelector(".dial"), hand = d.querySelector(".hand"), box = d.getBoundingClientRect();
+        const how = { duration: 800, easing: "cubic-bezier(.45,0,.15,1)" }, on = (a) => `rotate(${a <= 66 ? 66 : 426}deg)`, round = (a) => `rotate(${a < 36 ? 66 : 426}deg)`;
+        for (const k of page.children) if (k !== d) k.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 350, delay: box.width ? 450 : 0, fill: "backwards" });
+        if (!box.width) return;
+        d.animate([{ transform: `translate(${old.box.x + old.box.width / 2 - box.x - box.width / 2}px, ${old.box.y + old.box.height / 2 - box.y - box.height / 2}px) scale(${old.box.width / box.width})` }, { transform: "none" }], how);
+        const minute = old.angles[old.angles.length - 1];
+        hand.animate([{ transform: `rotate(${minute}deg)` }, { transform: round(minute) }], how);
+        // The hour hand comes along, closes on the other and is gone: the app's dial has one.
+        if (old.hour) {
+          d.insertBefore(old.hour, hand);
+          old.hour.animate([{ transform: `rotate(${old.angles[0]}deg)`, opacity: 1 }, { opacity: 1, offset: .7 }, { transform: on(old.angles[0]), opacity: 0 }], how).onfinish = () => old.hour.remove();
+          old.hour.style.opacity = 0;
+        }
+      }
       function door(message, blocked) {
+        const old = lost ? stood() : null;
         code = ""; lost = false;
         const say = el("p", "", message || "Enter your passcode"); say.setAttribute("role", "status"); if (message) say.dataset.said = "1";
         if (blocked) {
@@ -404,6 +485,7 @@ enum PhonePage {
         }
         show();
         app.replaceChildren(page);
+        if (old) wind(old, page);
         window.scrollTo(0, 0);
       }
       document.addEventListener("keydown", (e) => {
@@ -428,10 +510,13 @@ enum PhonePage {
       function draw() {
         if (view === "list") drawList(); else if (view === "session") drawSession();
       }
-      const trouble = () => unreachable ? el("div", "trouble", "Can't reach your Mac. It may be asleep. This is what it said last.") : null;
+      // A short drop, with the list or a session open: what the Mac said last stays, its dials stand still, and the
+      // facts at the foot begin with one about the Mac. Asked again every few seconds; it goes as it came.
+      const macGone = () => unreachable ? [el("span", "gone", "Mac"), el("span", "", "no answer"), el("span", "", heard ? `since ${clock(heard / 1000)}` : "")] : [];
+      function adrift(now) { unreachable = now; document.body.classList.toggle("adrift", now); }
 
       function drawList() {
-        const main = el("main", "", trouble(), late ? el("div", "trouble", `${late.name}: ${late.words}`) : null);
+        const main = el("main", "", late ? el("div", "trouble", `${late.name}: ${late.words}`) : null);
         if (!rows) main.append(el("p", "empty", unreachable ? "" : "Loading…"));
         else if (!rows.length) main.append(el("p", "empty", "No sessions running."));
         else {
@@ -461,11 +546,11 @@ enum PhonePage {
       const live = (w) => w && (!w.resets || w.resets * 1000 > Date.now()) ? w : null;
       const known = () => usage && usage.on ? [["Session", live(usage.session)], ["Week", live(usage.week)]].filter((x) => x[1]) : [];
       function limits() {
-        const all = rows ? known() : [];
-        if (!all.length) return null;
+        const all = rows ? known() : [], mac = macGone();
+        if (!all.length) return mac.length ? el("div", "dock", el("div", "facts adrift", ...mac)) : null;
         // A reading older than a quarter of an hour says so.
         const old = usage.at && Date.now() / 1000 - usage.at > 900 ? el("div", "asof", `As of ${clock(usage.at)}`) : null;
-        return el("div", "dock", el("div", "facts", ...all.flatMap(([name, x]) => fact(name, x.percent, x.resets ? `resets ${clock(x.resets)}` : "", true)), old));
+        return el("div", "dock", el("div", mac.length ? "facts adrift" : "facts", ...mac, ...all.flatMap(([name, x]) => fact(name, x.percent, x.resets ? `resets ${clock(x.resets)}` : "", true)), old));
       }
       // Why there are none: the last words of the list, where they are found once and are in nobody's way after.
       function noLimits() {
@@ -559,9 +644,8 @@ enum PhonePage {
         const r = (rows || []).find((x) => x.id === openId);
         const now = JSON.stringify([openId, !!rows, r && { ...r, since: 0, mark: 0 }, said, unreachable && !(rows && said), r && r.limited && resets(), sent && [sent.id, sent.text, sent.n, sent.after], limit]);
         const same = now === mainKey && scroll.parentNode === app; mainKey = now;
-        const main = same ? null : el("main", "", trouble());
-        // The line about the Mac comes and goes by itself: drawn anew with the rest, it took the keyboard away.
-        if (same) { const m = scroll.firstChild, old = m.querySelector(":scope > .trouble"); if (old && !unreachable) old.remove(); else if (!old && unreachable) m.prepend(trouble()); }
+        const main = same ? null : el("main", "");
+        if (same) { /* the line about the Mac is one of the facts under the message box, put in place by itself */ }
         else if (!rows) main.append(el("p", "empty", unreachable ? "" : "Loading…"));
         else if (!r) main.append(el("p", "empty", "This session has ended."));
         else {
@@ -695,8 +779,8 @@ enum PhonePage {
       // The context and the model that has it, as the list has the plan's limits.
       function context(r) {
         const full = r.context !== undefined && r.context !== null;
-        const kids = full ? fact("Context", r.context, r.model || "", false) : r.model ? [el("span", "", "Model"), el("span", "", r.model), el("span")] : [];
-        return kids.length ? el("div", "facts", ...kids) : null;
+        const mac = macGone(), kids = [...mac, ...(full ? fact("Context", r.context, r.model || "", false) : r.model ? [el("span", "", "Model"), el("span", "", r.model), el("span")] : [])];
+        return kids.length ? el("div", mac.length ? "facts adrift" : "facts", ...kids) : null;
       }
       // A question dialog: its answers as rows to tick, and room for other words. Sent all at once.
       function questions(ask) {
@@ -1136,7 +1220,7 @@ enum PhonePage {
         if (a === lastSessions && b === lastSaid && gone === unreachable && use === lastUsage && !toEnd && !place && !resume) return;
         const fromEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight;
         const earlier = said && words && words.status === 200 && said.length && words.data.length > said.length && words.data[0].id !== said[0].id;
-        unreachable = gone; lastSessions = a; lastSaid = b;
+        adrift(gone); lastSessions = a; lastSaid = b;
         if (plan && plan.status === 200) { usage = plan.data; lastUsage = use; }
         if (list) rows = list.data;
         if (words && words.status === 200) said = words.data;
@@ -1170,15 +1254,18 @@ enum PhonePage {
       // Not `performance.now()` alone: some phones stop it while the page sleeps, so the Mac is asked on return.
       setInterval(() => {
         if (view === "door") return;
-        if (performance.now() >= until) return forget("Locked again after 5 minutes.");
+        // With the Mac gone there is nobody to take a passcode: the stopped clock, then.
+        if (performance.now() >= until) return unreachable ? away() : forget("Locked again after 5 minutes.");
         const t = document.querySelector(".left"); if (t) t.textContent = timeLeft();
       }, 500);
       setInterval(() => { if (!flying) { if (lost && !document.hidden) look(); else tick(); } }, 4000);
       addEventListener("online", () => { if (lost) { lost = false; away(); look(); } });
+      addEventListener("offline", () => { if (lost) { lost = false; away(); } });
 
       let looks = 0;            // only the latest look counts: an old one that timed out locked a page that worked again
       async function look() {
         const mine = ++looks;
+        if (lost) asks();
         // The first request after the phone wakes is often lost: a short wait, then once more.
         const slow = setTimeout(() => { const p = document.querySelector(".door:not(.lost) > p"); if (mine === looks && view === "door" && !code && !busy && p && !p.dataset.said) p.textContent = "Connecting to your Mac…"; }, 900);
         const r = await call("state", undefined, 2500) || (mine === looks && !lost ? await call("state", undefined, 4000) : null);
@@ -1200,6 +1287,7 @@ enum PhonePage {
       document.addEventListener("visibilitychange", async () => {
         if (document.hidden) {
           document.body.classList.add("covered"); round++; looks++;
+          if (listening) { listening.abort(); listening = null; }
           // Nothing of a session stays in the page meanwhile; a half-typed reply does. An answer pressed just now goes out.
           if (view !== "door") {
             if (!place && (view === "list" ? rows : said)) place = { id: openId, top: scroll.scrollTop, atEnd: scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80 };
@@ -1212,13 +1300,13 @@ enum PhonePage {
       // as that took, and for good when an answer came back broken.
       function shownAgain() {
         try { if (view !== "door") draw(); } finally { document.body.classList.remove("covered"); }
-        look();
+        look(); listen();
       }
       window.addEventListener("pagehide", () => document.body.classList.add("covered"));
       window.addEventListener("pageshow", (e) => { if (document.hidden) return; if (e.persisted) shownAgain(); else document.body.classList.remove("covered"); });
 
       try { const w = JSON.parse(localStorage.getItem(wasOpen) || "null"); localStorage.removeItem(wasOpen); if (w && Date.now() - w.at < 6e5) resume = w.id; } catch { /* the list, then */ }
-      door(); look();
+      door(); look(); listen();
     })();
     """#
 }

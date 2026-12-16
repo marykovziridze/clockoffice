@@ -151,6 +151,14 @@ public final class PhoneDoor: @unchecked Sendable {
         case ("GET", "/api/state"):
             let left = gate.left(token)
             return .json(State(unlocked: left != nil, left: left ?? 0, blocked: gate.isBlocked, digits: gate.length ?? 0))
+        case ("GET", "/api/parting"):
+            // Held until this Mac is about to go, or for a while. It says nothing of any session, so no passcode.
+            struct Told: Codable { var why: String? }
+            let w = Waiting()
+            guard lock.withLock({ () -> Bool in guard partings.count < 4 else { return false }; partings.append(w); return true }) else { return Response(503) }
+            _ = w.done.wait(timeout: .now() + partingWait)
+            lock.withLock { partings.removeAll { $0 === w } }
+            return .json(Told(why: w.why))
         case ("POST", "/api/unlock"):
             guard let code = ((try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any])?["passcode"] as? String else { return Response(400) }
             return unlock(code)
@@ -247,6 +255,19 @@ public final class PhoneDoor: @unchecked Sendable {
         let l = Look(k: k, w: size.0, h: size.1)
         lock.withLock { if looks.count > 3000 { looks = [:]; shapes = [:] }; looks[k] = path; shapes[k] = l }
         return l
+    }
+
+    /// A phone that waits to hear that this Mac is about to go.
+    private final class Waiting: @unchecked Sendable { let done = DispatchSemaphore(value: 0); var why: String? }
+    private var partings: [Waiting] = []
+    var partingWait: TimeInterval = 50
+    /// Tells every phone that has the page open why it will not be answered for a while: "asleep" or "restarting". True
+    /// when there was one to tell; the words need a moment to leave.
+    @discardableResult
+    public func part(_ why: String) -> Bool {
+        let all = lock.withLock { () -> [Waiting] in for w in partings { w.why = why }; return partings }
+        all.forEach { $0.done.signal() }
+        return !all.isEmpty
     }
 
     public static let off = "To answer from here, right-click the ClockOffice icon on your Mac, open “Phone page” and switch on “Answer from the phone”."

@@ -144,6 +144,12 @@ final class Phone {
         work.async { door.stop() } // behind a start still running
     }
 
+    /// Before this Mac sleeps or the app ends: the page on the phone says which, instead of guessing. Waits the moment the
+    /// words need to leave; macOS gives an app that long.
+    func part(_ why: String) {
+        guard case .on = state, door.part(why) else { return }
+        Thread.sleep(forTimeInterval: 0.3)
+    }
     /// Seconds since this Mac was touched.
     static var idle: TimeInterval { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) }
     /// The page is on and may answer.

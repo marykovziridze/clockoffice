@@ -533,3 +533,16 @@ private func fileId(_ r: PhoneDoor.Response) -> String? { ((try? JSONSerializati
     let head = String(decoding: PhoneDoor.wire(.init(200)), as: UTF8.self)
     #expect(head.contains("script-src 'self' " + PhonePage.hashes.js)); #expect(!head.contains("unsafe"))
 }
+
+@Test func aWaitingPhoneHearsAtOnceThatTheMacGoes() async throws {
+    let g = gate(), (d, _) = try door(g); defer { d.stop() }
+    d.partingWait = 5
+    #expect(!d.part("asleep"))
+    let hears = Task.detached { String(decoding: d.answered(ask("GET", "/api/parting")).body, as: UTF8.self) }
+    var told = false
+    for _ in 0..<100 where !told { try await Task.sleep(nanoseconds: 20_000_000); told = d.part("asleep") }
+    #expect(await hears.value == #"{"why":"asleep"}"#)
+    d.partingWait = 0.05
+    #expect(String(decoding: d.answered(ask("GET", "/api/parting")).body, as: UTF8.self) == "{}")
+    #expect(d.answered(ask("GET", "/api/parting", mark: false)).status == 404)
+}
