@@ -39,7 +39,7 @@ Only if you switch on "Phone page": your sessions and their conversations can be
 
 So that your phone accepts only this Mac behind that address, the app makes a certificate here and you install its public half on the phone. Nothing about it is published. It is good for this one address; the key that could sign more certificates is deleted as soon as the page's own is made. The page's key stays in `phone-certificate/` in the app's folder, readable by your user only. To take it off the phone, remove the ClockOffice profile in Settings > General > VPN & Device Management.
 
-A reply you have not sent yet is kept on the phone, in the page's own storage, for a day at most or until you send it, so a lock does not lose it. Nothing Claude said is kept there.
+A reply you have not sent yet is kept on the phone, in the page's own storage, for a day at most or until you send it, so a lock does not lose it. The bare page is kept there too, with the time your Mac last answered, so the icon can say when your Mac can't be reached. Nothing Claude said is kept there.
 
 A photo or a file you add on the phone goes the same way to this Mac, into `attachments/phone/` in the app's folder, readable by your user only, and is deleted there after about a month. A photo is made smaller on the phone first, and its place and camera details are left out; any other file is kept as it is. The session is told where the file is, so Claude reads it, as with a file you attach on the Mac. Pictures in a conversation are shown on the phone while it is unlocked and not kept there.
 

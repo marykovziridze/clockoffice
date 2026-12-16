@@ -42,6 +42,8 @@ public struct PhoneAsk: Codable, Equatable, Sendable {
     public var parts: [Part]
     /// False when something is cut or masked: then it can be denied from the phone, not allowed.
     public var whole: Bool
+    /// How many more requests of the same session wait behind this one.
+    public var more: Int?
 
     /// How much is shown: a command or an edit, and a plan or a dialog, which are read like a text.
     static let limit = 20_000, textLimit = 60_000
@@ -86,9 +88,9 @@ public struct PhoneAsk: Codable, Equatable, Sendable {
         whole = all
     }
 
-    /// A question dialog this app does not hold: to read, not to answer.
-    public init(toRead dialog: Data, session: String, folder: String) {
-        self.init(.init(id: "", sessionId: session, toolName: "AskUserQuestion", agentId: nil, at: Date(), input: dialog), folder: folder)
+    /// A dialog or a request this app does not hold: to read, not to answer. It has no id.
+    public init(toRead dialog: Data, tool: String = "AskUserQuestion", session: String, folder: String) {
+        self.init(.init(id: "", sessionId: session, toolName: tool, agentId: nil, at: Date(), input: dialog), folder: folder)
         whole = false
     }
 

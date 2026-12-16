@@ -309,6 +309,7 @@ final class MenuBar: NSObject {
         do {
             try StatusLineRelay.set(on, scriptDirectory: Store.supportDirectory,
                                     backups: Store.supportDirectory.appendingPathComponent("settings-backups"))
+            if !on { store.forgetUsage() }
             if on {
                 alert("Usage and model will show here",
                       "A relay was put in front of your status line command in ~/.claude/settings.json; the previous file is saved in ClockOffice's settings-backups folder. Your status line looks the same. The numbers appear once a running session next refreshes its status line.")

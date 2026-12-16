@@ -135,3 +135,92 @@ private let twoQuestions = #"{"questions":[{"question":"Which colour?","multiSel
     #expect(await ask(Store(fixture: [s], replyable: ["a"]), .reply(session: "a", mark: mark, asking: true, text: "/clear", files: [path])) != nil)
     #expect(await ask(Store(fixture: [s], replyable: ["a"]), .reply(session: "a", mark: mark, asking: true, text: "", files: [])) != nil)
 }
+
+private let script = "cat > notes.md <<'EOF'\n# Title\n  - one\nEOF\ngit status"
+
+/// Several requests of one session, held by the hook, each with what Claude Code would read back for it.
+@MainActor private func several(_ asks: [(agent: String?, command: String, ago: Int)], busy: Bool = false, phone: Bool = false, _ run: (Store, SnapshotServer) async throws -> Void) async throws -> [String?] {
+    var s = Session(id: "live", tool: "Claude Code", pid: 1, cwd: "/x", project: "P", title: "T", state: .asking, since: Date(), certain: true, waitingFor: "permission prompt")
+    s.revision = "r"
+    if busy { s.state = .working; s.certain = false; s.waitingFor = nil }
+    let server = SnapshotServer(), port = try await server.startOnFreePort()
+    defer { server.stop() }
+    let store = Store(sources: [OneSession(s)], server: server)
+    store.phoneAsks = { phone }
+    var hooks: [Task<String, Never>] = []
+    for (i, a) in asks.enumerated() {
+        var o: [String: Any] = ["session_id": "live", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": ["command": a.command]]
+        o["agent_id"] = a.agent
+        let body = String(decoding: try JSONSerialization.data(withJSONObject: o), as: UTF8.self), since = Int(Date().timeIntervalSince1970) - a.ago
+        hooks.append(Task.detached { Shell.run("/usr/bin/curl", ["-s", "-f", "-m", "20", "-H", "x-clockoffice: hook", "-H", "x-clockoffice-since: \(since)", "--data-binary", "@-", "http://127.0.0.1:\(port)/permission"], stdin: body, timeout: 25).stdout })
+        for _ in 0..<100 where server.permissions.all().count <= i { try await Task.sleep(nanoseconds: 30_000_000) }
+    }
+    store.refresh()
+    for _ in 0..<100 where store.session("live") == nil { try await Task.sleep(nanoseconds: 30_000_000) }
+    try await run(store, server)
+    server.permissions.releaseAll()
+    var out: [String?] = []
+    for h in hooks {
+        let o = (try? JSONSerialization.jsonObject(with: Data(await h.value.utf8))) as? [String: Any]
+        out.append(((o?["hookSpecificOutput"] as? [String: Any])?["decision"] as? [String: Any])?["behavior"] as? String)
+    }
+    return out
+}
+
+@MainActor @Test func requestsSideBySideAreAnsweredOneByOneEachWithItsOwnWords() async throws {
+    let said = try await several([(nil, script, 2), ("helper", "npm test", 1)]) { store, _ in
+        let first = try #require(store.phoneChoice(store.session("live")!).ask)
+        #expect(first.parts.first?.text == script); #expect(first.more == 1); #expect(first.whole)
+        #expect(await ask(store, .decide(session: "live", ask: first.id, allow: true)) == nil)
+        // It goes on asking, now with the other one, and the first can't be answered again.
+        let second = try #require(store.phoneChoice(store.session("live")!).ask)
+        #expect(second.parts.first?.text == "npm test"); #expect(second.more == nil)
+        #expect(await ask(store, .decide(session: "live", ask: first.id, allow: true)) != nil)
+        #expect(await ask(store, .decide(session: "live", ask: second.id, allow: false)) == nil)
+        #expect(store.sentText(store.session("live")!) == "Deny")
+    }
+    #expect(said == ["allow", "deny"])
+}
+
+@MainActor @Test func aRequestThatStoodInLineCanStillBeAnswered() async throws {
+    let said = try await several([("helper", "npm test", 300)]) { store, _ in
+        let a = try #require(store.phoneChoice(store.session("live")!).ask)
+        #expect(await ask(store, .decide(session: "live", ask: a.id, allow: true)) == nil)
+    }
+    #expect(said == ["allow"])
+}
+
+@MainActor @Test func aRequestThatIsNotHeldIsReadAsItStandsAndSaysWhy() async throws {
+    var s = session(.asking, certain: true); s.waitingFor = "permission prompt"
+    s.step = try JSONSerialization.data(withJSONObject: ["command": script]); s.stepTool = "Bash"
+    let store = Store(fixture: [s], replyable: []), c = store.phoneChoice(s)
+    #expect(c.ask?.parts.first?.text == script); #expect(c.ask?.tool == "Bash"); #expect(c.ask?.id == ""); #expect(c.ask?.whole == false)
+    #expect(c.why?.contains("on your Mac") == true)
+    #expect(await ask(store, .decide(session: "a", ask: "", allow: true)) != nil)
+    #expect(await ask(store, .decide(session: "a", ask: "", allow: false)) != nil)
+}
+
+@MainActor @Test func aHelpersRequestIsAnsweredWhileItsSessionSaysItIsBusy() async throws {
+    let said = try await several([("one", script, 0), ("two", "npm test", 0)], busy: true, phone: true) { store, _ in
+        let s = try #require(store.session("live"))
+        #expect(s.state == .asking); #expect(store.canDecide(s))
+        let first = try #require(store.phoneChoice(s).ask)
+        #expect(first.parts.first?.text == script); #expect(first.more == 1)
+        #expect(await ask(store, .decide(session: "live", ask: first.id, allow: true)) == nil)
+        for _ in 0..<100 where store.session("live")?.question?.contains("npm test") != true { try await Task.sleep(nanoseconds: 30_000_000) }
+        let second = try #require(store.phoneChoice(store.session("live")!).ask)
+        #expect(second.parts.first?.text == "npm test")
+        #expect(await ask(store, .decide(session: "live", ask: second.id, allow: false)) == nil)
+        for _ in 0..<100 where store.session("live")?.state != .working { try await Task.sleep(nanoseconds: 30_000_000) }
+        #expect(store.session("live")?.state == .working)
+    }
+    #expect(said == ["allow", "deny"])
+}
+
+@MainActor @Test func atTheMacAHelpersRequestGoesToItsOwnWindow() async throws {
+    _ = try await several([("one", "npm test", 0)], busy: true, phone: false) { store, _ in
+        #expect(store.session("live")?.state == .working); #expect(store.phoneChoice(store.session("live")!).ask == nil)
+    }
+    // Nor does the main agent's own request, answered in the window while the hook hangs on, come back as a question.
+    _ = try await several([(nil, "npm test", 0)], busy: true, phone: true) { store, _ in #expect(store.session("live")?.state == .working) }
+}

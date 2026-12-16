@@ -117,6 +117,9 @@ public struct PhoneNudge: Sendable {
     private var last: Date = .distantPast
     public init() {}
 
+    /// Questions the user has had in front of them on the phone: no nudge for those.
+    public mutating func saw(_ keys: [String]) { told.formUnion(keys) }
+
     /// `asking`: what each question is known by, and since when. `idle`: seconds since the Mac was touched.
     public mutating func due(_ asking: [(key: String, since: Date)], idle: TimeInterval, now: Date) -> Bool {
         told.formIntersection(asking.map(\.key))
@@ -131,10 +134,9 @@ public struct PhoneNudge: Sendable {
 
 extension PhonePage {
     /// Runs on the phone by itself. An empty nudge becomes a notice without a name or a word from any session; and
-    /// when the Mac cannot be reached, the icon opens on a plain line that says so. It keeps no copy of anything.
+    /// when the Mac cannot be reached, the icon opens on a plain line that says so. Of the Mac's answers it keeps the bare page only.
     static let worker = #"""
     "use strict";
-    self.addEventListener("install", () => self.skipWaiting());
     self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
     self.addEventListener("push", (e) => e.waitUntil(
       self.registration.showNotification("A session needs you", { body: "Open ClockOffice to answer.", tag: "needs-you", renotify: true, icon: "/icon.png" })));
@@ -142,13 +144,25 @@ extension PhonePage {
       e.notification.close();
       e.waitUntil(self.clients.matchAll({ type: "window" }).then((open) => open.length ? open[0].focus() : self.clients.openWindow("/")));
     });
-    const away = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>ClockOffice</title>
+    const away = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta http-equiv="refresh" content="6"><title>ClockOffice</title>
     <style>:root{color-scheme:light dark}body{margin:0;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:24px;box-sizing:border-box;text-align:center;font:17px/1.4 -apple-system,system-ui;background:#FBF7F8;color:#1D1D1F}
     p{margin:0;max-width:300px}a{color:inherit;font-weight:600;text-decoration:none;padding:12px 24px;border-radius:24px;background:rgba(127,127,127,.16)}@media(prefers-color-scheme:dark){body{background:#262426;color:#F5F5F7}}</style>
     <p>Can’t reach your Mac. It may be asleep, or Tailscale or ClockOffice is off.</p><a href="/">Try again</a></html>`;
+    // The page itself is kept, as it was sent last: it holds no word from any session. So the icon opens on it at once,
+    // also when the Mac sleeps, and the page says what is the matter (`lost`). A newer one from the Mac takes its place.
+    const shell = "clockoffice-page";
+    const keep = async (r) => { if (r.ok && r.type === "basic" && !r.redirected) await (await caches.open(shell)).put("/", r.clone()); return r; };
+    const after = (ms) => new Promise((_, no) => setTimeout(() => no(new Error("slow")), ms));
+    self.addEventListener("install", (e) => e.waitUntil(fetch("/", { cache: "no-store" }).then(keep).catch(() => {}).then(() => self.skipWaiting())));
     self.addEventListener("fetch", (e) => {
-      if (e.request.mode !== "navigate") return;
-      e.respondWith(fetch(e.request).catch(() => new Response(away, { headers: { "Content-Type": "text/html; charset=utf-8" } })));
+      if (e.request.mode !== "navigate" || new URL(e.request.url).pathname !== "/") return;
+      const fresh = fetch(e.request).then(keep);
+      e.waitUntil(fresh.catch(() => {}));
+      e.respondWith((async () => {
+        const had = await caches.match("/", { cacheName: shell });
+        const r = await Promise.race([fresh, after(had ? 1500 : 8000)]).catch(() => null);
+        return r && (r.ok || !had) ? r : had || new Response(away, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      })());
     });
     """#
 }

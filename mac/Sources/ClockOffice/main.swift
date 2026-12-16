@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var keys: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        sayGoodbyes()
         // One copy only: a second launch just leaves.
         let me = NSRunningApplication.current
         if let id = Bundle.main.bundleIdentifier,
@@ -124,6 +125,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !menuBar.isOpen { menuBar.show() }
         if let known { menuBar.surface.open(known) } else if menuBar.surface.detail != nil { menuBar.surface.back() }
+    }
+
+    /// The phone is told before this Mac sleeps, and before an update takes this copy's place: the installer ends the app
+    /// with a terminate signal, which by itself ends it without a word.
+    private var ending: DispatchSourceSignal?
+    private func sayGoodbyes() {
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.store.phone?.part("asleep") }
+        }
+        signal(SIGTERM, SIG_IGN)
+        let s = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        s.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.store.phone?.part("restarting"); NSApp.terminate(nil) } }
+        s.resume()
+        ending = s
     }
 
     /// Quitting: the widget is asked to refresh, so it says "not running" instead of keeping old questions up.

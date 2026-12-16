@@ -209,7 +209,7 @@ final class Store {
     /// A session waiting on a permission prompt that this app holds gets Allow and Deny. These need no editor
     /// terminal: the answer goes back through Claude Code's own hook, so they work in any terminal.
     private func withPermissionChoices(_ s: Session) -> Session {
-        guard s.tool == "Claude Code", s.state == .asking, s.waitingFor == "permission prompt",
+        guard !canDecide(s), s.tool == "Claude Code", s.state == .asking, s.waitingFor == "permission prompt",
               let ask = server.permissions.ask(for: s.id), PermissionDesk.answerable(ask.toolName), Self.isFor(ask, s),
               // Two requests open in one session (a subagent asking beside the main prompt): the words shown and the
               // request a click would answer could differ, so both are answered in the terminal.
@@ -218,6 +218,46 @@ final class Store {
         s.options = [ReplyOption(label: "Allow", send: Self.allowMark + ask.id),
                      ReplyOption(label: "Deny", send: Self.denyMark + ask.id)]
         return s
+    }
+
+    /// A helper (subagent) that works in the background asks through the hook alone. While this app holds its request,
+    /// Claude Code shows it nowhere and calls the session busy; let go of, it comes up in the session's window, and no
+    /// click here can answer it any more (measured on 2.1.349, 2026-12-16). So it is held while the user is away from
+    /// this Mac or on the phone page, and the session shows as asking. At the Mac it goes to its window.
+    private func isHelpers(_ a: PermissionDesk.Ask) -> Bool {
+        // One that comes back after a restart may have been on screen meanwhile: nobody saw.
+        a.agentId != nil && !onScreen.contains(a.id) && a.arrived.timeIntervalSince(a.at) < 10
+    }
+    /// Requests held while their session said it waits.
+    @ObservationIgnored private var onScreen: Set<String> = []
+    /// Untouched for this long, the Mac counts as left. As long as a request waits before it goes to its window, so one
+    /// that comes up just after the user walked away is still held.
+    static let atMac: TimeInterval = 12
+    /// Whether the phone is the one to ask: it may answer, and the user is not at this Mac, or has the page open.
+    @ObservationIgnored lazy var phoneAsks: () -> Bool = { [weak self] in
+        guard let phone = self?.phone, phone.canAnswer else { return false }
+        return Phone.idle >= Self.atMac || phone.lookedAt(within: 60)
+    }
+    private func withHelpersRequest(_ s: Session) -> Session {
+        guard s.tool == "Claude Code", !(s.state == .asking && s.certain) else { return s }
+        let asks = server.permissions.all().filter { $0.sessionId == s.id && isHelpers($0) }
+        guard let first = asks.min(by: { ($0.at, $0.arrived) < ($1.at, $1.arrived) }), phoneAsks() else { return s }
+        var s = s
+        s.state = .asking; s.certain = true; s.waitingFor = Self.waits(for: first.toolName); s.since = first.at
+        // Its own mark: the session's record goes on changing while the helper waits.
+        s.revision = "helper|" + first.id
+        let input = (try? JSONSerialization.jsonObject(with: first.input)) as? [String: Any]
+        let detail = ["command", "file_path", "url", "description"].lazy.compactMap { input?[$0] as? String }.first
+        s.question = PermissionDesk.answerable(first.toolName) ? "Allow \(first.toolName)" + (detail.map { ": " + Words.clip(Redactor.redact($0), 2000) } ?? "") + "?" : "A helper has a question for you."
+        s.headline = s.question.map { Words.clip($0, 90) }
+        s.options = PermissionDesk.answerable(first.toolName) ? [ReplyOption(label: "Allow", send: Self.allowMark + first.id), ReplyOption(label: "Deny", send: Self.denyMark + first.id)] : []
+        return s
+    }
+    /// Whether the request a click answers is still open: the session waits on it as it did, or it is a helper's, which
+    /// nobody can have answered elsewhere while it is held.
+    private func stillWaits(_ id: String, shown: Session, fresh: Session?) -> Bool {
+        if let a = server.permissions.all().first(where: { $0.id == id }), isHelpers(a) { return fresh?.pid == shown.pid }
+        return fresh?.state == .asking && fresh?.waitingFor == shown.waitingFor && Reply.stillCurrent(shown: shown, fresh: fresh)
     }
 
     /// What Claude Code says a session waits for while this tool's dialog is open (measured on 2.1.346, 2026-12-14).
@@ -230,10 +270,23 @@ final class Store {
     /// The question dialog or plan a session is waiting on, when this app holds it. The windows leave those to the
     /// session's own window; the phone, which has no window to go to, answers them through the hook.
     private func heldDialog(_ s: Session) -> PermissionDesk.Ask? {
-        guard s.tool == "Claude Code", s.state == .asking, s.certain, let ask = server.permissions.ask(for: s.id),
-              !PermissionDesk.answerable(ask.toolName), s.waitingFor == Self.waits(for: ask.toolName), Self.isFor(ask, s),
-              server.permissions.all().filter({ $0.sessionId == s.id }).count == 1 else { return nil }
-        return ask
+        held(s).first.flatMap { PermissionDesk.answerable($0.toolName) ? nil : $0 }
+    }
+
+    /// Every request held for what this session waits on, the one to answer first at the front. Helpers of one session
+    /// ask side by side; the phone takes them one by one, each with its own words beside its own buttons. (The windows
+    /// show the words of the session's record instead, so they leave several at once to the session's own window.)
+    /// Those from about when this wait began come first, oldest first, so a new one never slips under the user's finger;
+    /// one from before it was next in line, or was answered in the session's window, where a late answer changes nothing.
+    private func held(_ s: Session) -> [PermissionDesk.Ask] {
+        guard s.tool == "Claude Code", s.state == .asking, s.certain else { return [] }
+        return server.permissions.all().filter { $0.sessionId == s.id && s.waitingFor == Self.waits(for: $0.toolName) }
+            .sorted { a, b in Self.isFor(a, s) != Self.isFor(b, s) ? Self.isFor(a, s) : (a.at, a.arrived) < (b.at, b.arrived) }
+    }
+
+    /// One request of a session is answered. With more behind it the session goes on asking; else it is on its way.
+    private func settled(_ s: Session, _ label: String) {
+        if held(s).isEmpty { markSent(s, label, words: label, files: [], typed: false) } else { clearError(s.id); showPhone() }
     }
 
     /// Hands a held dialog its answer, if the session still waits on it. The same checks as `decide`.
@@ -241,8 +294,8 @@ final class Store {
         let sources = sources
         Task {
             let fresh = await Task.detached { Session.unique(sources.flatMap { $0.sessions() }).first { $0.id == shown.id } }.value
-            if fresh?.state == .asking, fresh?.waitingFor == shown.waitingFor, Reply.stillCurrent(shown: shown, fresh: fresh), self.server.permissions.settle(ask.id, answer) {
-                self.markSent(shown, label, words: label, files: [], typed: false)
+            if self.stillWaits(ask.id, shown: shown, fresh: fresh), self.server.permissions.settle(ask.id, answer) {
+                self.settled(shown, label)
                 self.log?.write("decided", session: shown, extra: ["waited_s": Int(Date().timeIntervalSince(shown.since)), "from": "phone"])
                 done(true)
             } else {
@@ -260,19 +313,21 @@ final class Store {
     /// (in its window, or the session moved on): nothing is decided then.
     private func decide(_ shown: Session, _ option: ReplyOption, done: ((Bool) -> Void)?) {
         let allow = option.send.hasPrefix(Self.allowMark)
-        let id = String(option.send.dropFirst((allow ? Self.allowMark : Self.denyMark).count))
-        guard !fixture else { markSent(shown, option.label, words: option.label, files: [], typed: false); done?(true); return }
+        decide(shown, String(option.send.dropFirst((allow ? Self.allowMark : Self.denyMark).count)), allow: allow, done: done)
+    }
+    private func decide(_ shown: Session, _ id: String, allow: Bool, from: String? = nil, done: ((Bool) -> Void)?) {
+        let label = allow ? "Allow" : "Deny"
+        guard !fixture else { markSent(shown, label, words: label, files: [], typed: false); done?(true); return }
         let sources = sources
         Task {
             // An answer typed in the terminal does not end the hook (Claude Code 2.1.326 leaves it running: verifier 1,
             // re-measured 2026-11-17), so an open request alone does not prove the prompt is still on screen. The
             // session is read again now: only while it still waits on this same permission prompt does the click count.
             let fresh = await Task.detached { Session.unique(sources.flatMap { $0.sessions() }).first { $0.id == shown.id } }.value
-            let still = fresh?.state == .asking && fresh?.waitingFor == "permission prompt"
-                && Reply.stillCurrent(shown: shown, fresh: fresh)
+            let still = self.stillWaits(id, shown: shown, fresh: fresh)
             if still, self.server.permissions.decide(id, allow: allow) {
-                self.markSent(shown, option.label, words: option.label, files: [], typed: false)
-                self.log?.write("decided", session: shown, extra: ["waited_s": Int(Date().timeIntervalSince(shown.since)), "allow": allow])
+                self.settled(shown, label)
+                self.log?.write("decided", session: shown, extra: ["waited_s": Int(Date().timeIntervalSince(shown.since)), "allow": allow, "from": from ?? "window"])
                 done?(true)
             } else {
                 if !still { self.server.permissions.letGo(id) }
@@ -467,6 +522,8 @@ final class Store {
 
     /// Brings the newest limits and models on screen. The report's time is refreshed with every tick, so a surface
     /// can say how old the numbers are without redrawing on every report.
+    func forgetUsage() { server.usage.clear() }
+
     private func takeUsage() {
         let next = server.usage.current()
         if next != usage, !(next?.sameNumbers(as: usage) ?? false) || (next.map { $0.at.timeIntervalSince(usage?.at ?? .distantPast) > 60 } ?? true) {
@@ -489,17 +546,29 @@ final class Store {
         }
     }
 
+    /// Since when no session waits on a held request.
+    @ObservationIgnored private var idleSince: [String: Date] = [:]
+
     private func publish(_ all: [Session]) {
         let now = Date()
         hooksCurrent = ClaudeHooks.isInstalled()
-        let visible = all.map(withPermissionChoices)
+        // A request that has been on screen in the session's window may have been answered there.
+        let stillOpen = server.permissions.all()
+        for s in all where s.state == .asking && s.certain { for a in stillOpen where a.sessionId == s.id { onScreen.insert(a.id) } }
+        onScreen.formIntersection(stillOpen.map(\.id))
+        let visible = all.map { withPermissionChoices(withHelpersRequest($0)) }
         // A permission request from a session this app does not list (a script's run, a helper) or that is not
         // waiting on a permission prompt is let go of after a few seconds: its terminal, or Claude Code's own rule,
         // decides as if the hook were not there. Held, it would stall that run for ten minutes.
-        for ask in server.permissions.all() where now.timeIntervalSince(ask.arrived) > 8
-            && !visible.contains(where: { $0.id == ask.sessionId && $0.waitingFor == Self.waits(for: ask.toolName) && Self.isFor(ask, $0) }) {
-            server.permissions.letGo(ask.id)
+        // Counted from when nothing waited on it any more, and whatever its age: one that stood in line behind another
+        // is older than the wait it ends up in, and was let go of just when its turn came.
+        let open = server.permissions.all()
+        for ask in open {
+            if visible.contains(where: { $0.id == ask.sessionId && $0.waitingFor == Self.waits(for: ask.toolName) }) { idleSince[ask.id] = nil }
+            else if now.timeIntervalSince(idleSince[ask.id] ?? now) > (isHelpers(ask) ? Self.atMac : 8) { server.permissions.letGo(ask.id) }
+            else if idleSince[ask.id] == nil { idleSince[ask.id] = now }
         }
+        idleSince = idleSince.filter { id, _ in open.contains { $0.id == id } }
         // A reply has landed once the session moved on from the state the user answered. One that got no reaction in
         // 90 seconds says so: it used to turn back into the question without a word.
         let before = sent
@@ -807,21 +876,27 @@ final class Store {
             choices[s.id] = phoneChoice(s)
             return s
         }
-        phone.update(list, choices: choices, limited: outOfLimit)
+        phone.update(list, choices: choices, limited: outOfLimit, usage: PhoneDoor.Usage(on: StatusLineRelay.isInstalled(), limits: usage, models: models, contexts: server.usage.allContexts()))
         phone.tell(asking)
     }
 
     func phoneChoice(_ s: Session) -> PhoneChoice {
         if closing[s.id] != nil { return PhoneChoice(why: "This session is being closed.") }
-        if canDecide(s), let ask = server.permissions.ask(for: s.id), s.options.contains(where: { $0.send == Self.allowMark + ask.id }) {
-            return PhoneChoice(ask: PhoneAsk(ask, folder: s.cwd))
+        let waiting = held(s)
+        if let first = waiting.first {
+            var ask = PhoneAsk(first, folder: s.cwd)
+            ask.more = waiting.count > 1 ? waiting.count - 1 : nil
+            return PhoneChoice(ask: ask)
         }
-        if let ask = heldDialog(s) { return PhoneChoice(ask: PhoneAsk(ask, folder: s.cwd)) }
         // Not held (ClockOffice was not there when it came up): its answers can still be read.
         if s.state == .asking, s.certain, let d = s.dialog, !(canReply(s) && !s.options.isEmpty) {
             return PhoneChoice(why: "ClockOffice wasn't running when this came up, so this one can only be answered on your Mac.", ask: PhoneAsk(toRead: d, session: s.id, folder: s.cwd))
         }
-        if s.waitingFor == "permission prompt", s.state == .asking { return PhoneChoice(why: "Allow or deny this one on your Mac.") }
+        if s.waitingFor == "permission prompt", s.state == .asking {
+            let why = hooksCurrent || fixture ? "ClockOffice didn't catch this one when it came up, so allow or deny it on your Mac."
+                : "Allow or deny this one on your Mac. To do it from here next time, right-click the ClockOffice icon there and switch on “Show the words of Claude Code dialogs”."
+            return PhoneChoice(why: why, ask: s.step.map { PhoneAsk(toRead: $0, tool: s.stepTool ?? "", session: s.id, folder: s.cwd) })
+        }
         guard canReply(s) else {
             let link = s.remoteURL.flatMap { $0.scheme == "https" && $0.host == "claude.ai" ? $0.absoluteString : nil }
             let here = host(of: s) == "Claude" ? "This session runs in the Claude app, so ClockOffice can't type into it. Its questions, plans and permissions can be answered here."
@@ -873,10 +948,9 @@ final class Store {
             undo(id); clearError(id)
             settle(s, held, answer, label: allow ? "Approve" : "Not approved", done: finish)
         case let .decide(_, ask, allow):
-            guard let now = choice.ask, now.id == ask, !allow || now.whole,
-                  let option = s.options.first(where: { $0.send == (allow ? Self.allowMark : Self.denyMark) + ask }) else { told(moved); return }
+            guard !ask.isEmpty, let now = choice.ask, now.id == ask, now.kind == .permission, !allow || now.whole else { told(moved); return }
             undo(id); clearError(id)
-            decide(s, option, done: finish)
+            decide(s, ask, allow: allow, from: "phone", done: finish)
         }
     }
 

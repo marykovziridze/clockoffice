@@ -169,6 +169,7 @@ public final class ClaudeCodeSource: SessionSource, @unchecked Sendable {
                 }
             }
         } else if s.waitingFor == "permission prompt", let name = toolName {
+            s.step = try? JSONSerialization.data(withJSONObject: input.mapValues(\.plain), options: [.sortedKeys]); s.stepTool = name
             let detail = ["command", "file_path", "url", "description", "prompt"].lazy
                 .compactMap { input[$0]?.string }.first
             // Long enough to hold a whole command: Allow can be clicked in the app, so what it allows must be readable

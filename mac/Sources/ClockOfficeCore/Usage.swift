@@ -27,6 +27,19 @@ public struct UsageLimits: Equatable, Sendable, Codable {
         return full(sessionPercent, sessionResets, window: 5 * 3600) || full(weekPercent, weekResets, window: 7 * 86400)
     }
 
+    /// Two reports of which nobody knows the order, joined: for each window the one that starts again later, and of two
+    /// about the same window (reset times a few minutes apart are the same) the fuller.
+    func newer(with o: UsageLimits) -> UsageLimits {
+        func pick(_ a: (Double?, Date?), _ b: (Double?, Date?)) -> (Double?, Date?) {
+            guard let pa = a.0 else { return b }
+            guard let pb = b.0 else { return a }
+            if let ra = a.1, let rb = b.1, abs(ra.timeIntervalSince(rb)) > 300 { return ra > rb ? a : b }
+            return pa >= pb ? a : b
+        }
+        let s = pick((sessionPercent, sessionResets), (o.sessionPercent, o.sessionResets)), w = pick((weekPercent, weekResets), (o.weekPercent, o.weekResets))
+        return UsageLimits(sessionPercent: s.0, sessionResets: s.1, weekPercent: w.0, weekResets: w.1, at: max(at, o.at))
+    }
+
     /// The same numbers, whenever they were reported.
     public func sameNumbers(as other: UsageLimits?) -> Bool {
         guard let other else { return false }
@@ -42,6 +55,9 @@ public final class UsageInbox: @unchecked Sendable {
     private let lock = NSLock()
     private var limits: UsageLimits?
     private var models: [String: String] = [:]
+    private var contexts: [String: Int] = [:]
+    /// What each session said last. One that stands still says its old numbers again and again.
+    private var reports: [String: UsageLimits] = [:]
     /// Called (on a background queue) when something changed.
     public var onChange: (@Sendable () -> Void)?
 
@@ -58,6 +74,12 @@ public final class UsageInbox: @unchecked Sendable {
             models[sid] = model; changed = true
             if models.count > 300 { models = [sid: model] }
         }
+        if let sid = o["session_id"] as? String,
+           let full = ((o["context_window"] as? [String: Any])?["used_percentage"] as? NSNumber)?.doubleValue, full.isFinite, (0...1000).contains(full),
+           contexts[sid] != Int(full.rounded()) {
+            if contexts.count > 300 { contexts = [:] }
+            contexts[sid] = Int(full.rounded()); changed = true
+        }
         if let r = o["rate_limits"] as? [String: Any] {
             func window(_ name: String) -> (Double?, Date?) {
                 let w = r[name] as? [String: Any]
@@ -68,10 +90,17 @@ public final class UsageInbox: @unchecked Sendable {
             let (sp, sr) = window("five_hour"), (wp, wr) = window("seven_day")
             if sp != nil || wp != nil {
                 let next = UsageLimits(sessionPercent: sp, sessionResets: sr, weekPercent: wp, weekResets: wr, at: now)
-                // Sessions report at different moments. A report is taken when it is the first, when its numbers
-                // moved, or to keep the time current; an older picture never replaces a newer one.
-                if !next.sameNumbers(as: limits) { changed = true }
-                limits = next
+                // Sessions report at different moments. One whose numbers moved has just heard them from Claude; one
+                // that repeats itself has not, so an older picture never replaces a newer one. The first report of a
+                // session can be either: then each window's later reset counts, and for the same one the fuller number.
+                let sid = o["session_id"] as? String ?? "", before = reports[sid]
+                if reports.count > 300 { reports = [:] }
+                reports[sid] = next
+                let taken = before == nil ? limits.map { $0.newer(with: next) } ?? next : next.sameNumbers(as: before) ? nil : next
+                if let taken {
+                    if !taken.sameNumbers(as: limits) { changed = true }
+                    limits = taken
+                } else if next.sameNumbers(as: limits) { limits?.at = now }
             }
         }
         lock.unlock()
@@ -81,6 +110,12 @@ public final class UsageInbox: @unchecked Sendable {
 
     public func current() -> UsageLimits? { lock.lock(); defer { lock.unlock() }; return limits }
     public func model(for sessionId: String) -> String? { lock.lock(); defer { lock.unlock() }; return models[sessionId] }
+    public func allContexts() -> [String: Int] { lock.lock(); defer { lock.unlock() }; return contexts }
+    /// The user switched it off: nothing of it stays on any screen.
+    public func clear() {
+        lock.lock(); limits = nil; models = [:]; contexts = [:]; reports = [:]; lock.unlock()
+        onChange?()
+    }
     public func allModels() -> [String: String] { lock.lock(); defer { lock.unlock() }; return models }
 }
 

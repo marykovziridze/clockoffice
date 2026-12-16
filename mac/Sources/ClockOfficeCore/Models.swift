@@ -53,6 +53,9 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
     public var movedOn: Bool = false
     /// An open question dialog as Claude Code wrote it (JSON), with all its questions and answers.
     public var dialog: Data?
+    /// What a permission prompt asks for, when the session's own record tells: the tool and its input (JSON), line breaks
+    /// and all. To read only; what can be answered is what the hook holds.
+    public var step: Data?, stepTool: String?
 
     public init(id: String, tool: String, pid: Int32, cwd: String, project: String, title: String,
                 state: SessionState, since: Date, certain: Bool = false, waitingFor: String? = nil,

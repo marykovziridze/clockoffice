@@ -52,6 +52,13 @@ public final class PhoneFiles: @unchecked Sendable {
         }
     }
 
+    /// A picture's width and height as it is seen, from the file's head only.
+    static func shape(_ path: String) -> (Int, Int)? {
+        guard let s = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil), let p = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any],
+              let w = (p[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue, let h = (p[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, w > 0, h > 0 else { return nil }
+        return ((p[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1) > 4 ? (h, w) : (w, h)
+    }
+
     /// A picture of a conversation, made small for the phone. Always drawn anew: whatever else a file holds (a place,
     /// a camera) stays here, and a file that is no picture gives nothing.
     static func small(_ path: String, side: Int = 1400) -> Data? {
