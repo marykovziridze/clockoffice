@@ -96,6 +96,7 @@ final class Phone {
         case let .option(s, _, n): return "answer \(s) choice \(n + 1)"
         case let .answers(s, _, picks, words): return "answers \(s) choices \(picks) \(Words.clip(Redactor.redact(words.joined(separator: " | ")), 500))"
         case let .feedback(s, _, text): return "plan feedback \(s) \(Words.clip(Redactor.redact(text), 500))"
+        case let .stop(s): return "stop \(s)"
         case let .decide(s, ask, allow): return "\(allow ? "allow" : "deny") \(s) request \(ask)"
         }
     }

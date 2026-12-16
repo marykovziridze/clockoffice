@@ -241,7 +241,7 @@ final class Store {
     private func withHelpersRequest(_ s: Session) -> Session {
         guard s.tool == "Claude Code", !(s.state == .asking && s.certain) else { return s }
         let asks = server.permissions.all().filter { $0.sessionId == s.id && isHelpers($0) }
-        guard let first = asks.min(by: { ($0.at, $0.id) < ($1.at, $1.id) }), phoneAsks() else { return s }
+        guard let first = asks.min(by: { ($0.at, $0.arrived) < ($1.at, $1.arrived) }), phoneAsks() else { return s }
         var s = s
         s.state = .asking; s.certain = true; s.waitingFor = Self.waits(for: first.toolName); s.since = first.at
         // Its own mark: the session's record goes on changing while the helper waits.
@@ -281,7 +281,7 @@ final class Store {
     private func held(_ s: Session) -> [PermissionDesk.Ask] {
         guard s.tool == "Claude Code", s.state == .asking, s.certain else { return [] }
         return server.permissions.all().filter { $0.sessionId == s.id && s.waitingFor == Self.waits(for: $0.toolName) }
-            .sorted { a, b in Self.isFor(a, s) != Self.isFor(b, s) ? Self.isFor(a, s) : (a.at, a.id) < (b.at, b.id) }
+            .sorted { a, b in Self.isFor(a, s) != Self.isFor(b, s) ? Self.isFor(a, s) : (a.at, a.arrived) < (b.at, b.arrived) }
     }
 
     /// One request of a session is answered. With more behind it the session goes on asking; else it is on its way.
@@ -874,6 +874,7 @@ final class Store {
                 return moving
             }
             choices[s.id] = phoneChoice(s)
+            choices[s.id]?.canStop = canClose(s) && closing[s.id] == nil
             return s
         }
         phone.update(list, choices: choices, limited: outOfLimit, usage: PhoneDoor.Usage(on: StatusLineRelay.isInstalled(), limits: usage, models: models, contexts: server.usage.allContexts()))
@@ -912,8 +913,24 @@ final class Store {
     func fromPhone(_ what: PhoneAct, _ told: @escaping @Sendable (String?) -> Void) {
         guard phone?.answering != false else { told(PhoneDoor.off); return }
         let id: String
-        switch what { case let .reply(s, _, _, _, _), let .option(s, _, _), let .decide(s, _, _), let .answers(s, _, _, _), let .feedback(s, _, _): id = s }
+        switch what { case let .reply(s, _, _, _, _), let .option(s, _, _), let .decide(s, _, _), let .answers(s, _, _, _), let .feedback(s, _, _), let .stop(s): id = s }
         guard let s = session(id) else { told("Not sent: this session has ended."); return }
+        // The user was asked on the phone, so nothing is waited out here. Told once it is gone, or why it is not.
+        if case .stop = what {
+            guard canClose(s), closing[id] == nil else { told("This session can't be stopped from here."); return }
+            undo(id); clearError(id)
+            closing[id] = false; closePid[id] = s.pid
+            closeNow(id)
+            Task {
+                for _ in 0..<26 {
+                    if self.session(id) == nil { told(nil); return }
+                    if self.closing[id] == nil { told(self.error(s) ?? "It could not be stopped. Try again."); return }
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                }
+                told(self.error(s) ?? "It was asked to quit and is still running.")
+            }
+            return
+        }
         guard !isSent(s) || s.state != .asking, !sending.contains(id) else { told("Not sent: an answer is already on its way."); return }
         let moved = "Not sent: this session moved on while you were answering."
         let finish: (Bool) -> Void = { ok in told(ok ? nil : self.error(s) ?? "Not sent. Try again.") }
@@ -942,6 +959,7 @@ final class Store {
             guard !words.isEmpty, words.utf16.count <= 2000 else { told("Not sent: " + (Reply.problem(words) ?? "there is nothing to send.")); return }
             undo(id); clearError(id)
             settle(s, held, PermissionDesk.feedback(words), label: words, done: finish)
+        case .stop: break
         case let .decide(_, ask, allow) where heldDialog(s)?.id == ask:
             guard let held = heldDialog(s), held.toolName == "ExitPlanMode", !allow || choice.ask?.whole == true,
                   let answer = allow ? PermissionDesk.approval(held.input) : PermissionDesk.decision(allow: false) else { told(moved); return }

@@ -158,6 +158,8 @@ public struct Turn: Identifiable, Equatable, Sendable {
     public var pictures: [String]
     /// Pages the session opened on this Mac in this turn, or names by their path.
     var pages: [LocalPage] = []
+    /// Pictures Claude looked at in this turn: the files it read, and what its tools showed it (a screenshot, a design).
+    var looked: [String] = []
     public init(id: String, who: Who, text: String, at: Date? = nil, pictures: [String] = []) {
         self.id = id; self.who = who; self.text = text; self.at = at; self.pictures = pictures
     }
@@ -198,6 +200,12 @@ public extension Transcript {
         var turns: [Turn] = []
         // Opened before a word was said in the turn: they go with its first words.
         var opened: [LocalPage] = []
+        // Pictures likewise. `reads`: which file a tool call asked for, by the call.
+        var looked: [String] = [], reads: [String: String] = [:]
+        func see(_ paths: [String]) {
+            guard !paths.isEmpty else { return }
+            if let last = turns.last, last.who == .assistant { turns[turns.count - 1].looked = last.looked.filter { !paths.contains($0) } + paths } else { looked = looked.filter { !paths.contains($0) } + paths }
+        }
         for (n, raw) in lines.enumerated() {
             // Skip the bulk (request blobs, attachments) without parsing it: only lines that say they are a
             // user or assistant message are read, however long they are.
@@ -223,6 +231,13 @@ public extension Transcript {
             if type == "user" {
                 var text: String?
                 var pictures: [String] = []
+                for b in (content as? [[String: Any]]) ?? [] where b["type"] as? String == "tool_result" {
+                    let seen = (b["content"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "image" }
+                    guard !seen.isEmpty else { continue }
+                    // The file itself while it is there: what the record keeps is made smaller.
+                    if let p = (b["tool_use_id"] as? String).flatMap({ reads[$0] }), FileManager.default.fileExists(atPath: p) { see([p]) }
+                    else { see(seen.compactMap(PastedPictures.file(for:))) }
+                }
                 // An answer the user gave in one of Claude Code's question dialogs is stored as the tool's result; its
                 // answers are the user's words (they did not show, and an answer clicked in this app vanished).
                 if let r = o["toolUseResult"] as? [String: Any], let answers = r["answers"] as? [String: Any], !answers.isEmpty {
@@ -253,18 +268,20 @@ public extension Transcript {
                 if let a = Reply.attached(said) {
                     let shown = Reply.shown(words: a.words, files: a.files)
                     if !shown.pictures.isEmpty { pictures = shown.pictures }
-                    opened = []
+                    opened = []; looked = []
                     turns.append(Turn(id: id, who: .you, text: Redactor.redact(shown.words), at: at, pictures: pictures))
                     continue
                 }
                 pictures += Words.shots(in: said).filter { !pictures.contains($0) }
-                opened = []
+                opened = []; looked = []
                 turns.append(Turn(id: id, who: .you, text: Words.tidyPrompt(Redactor.redact(said)), at: at, pictures: pictures))
             } else {
                 let text = ((content as? [[String: Any]]) ?? []).filter { $0["type"] as? String == "text" }
                     .compactMap { $0["text"] as? String }.joined(separator: "\n")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 for b in (content as? [[String: Any]]) ?? [] where b["type"] as? String == "tool_use" {
+                    if b["name"] as? String == "Read", let call = b["id"] as? String, let p = (b["input"] as? [String: Any])?["file_path"] as? String,
+                       Linker.pictureTypes.contains((p as NSString).pathExtension.lowercased()) { reads[call] = p }
                     opened += LocalPage.opened(tool: b["name"] as? String ?? "", input: b["input"] as? [String: Any] ?? [:], folder: o["cwd"] as? String).filter { !opened.contains($0) }
                 }
                 if text.isEmpty {
@@ -274,6 +291,7 @@ public extension Transcript {
                 var turn = Turn(id: id, who: .assistant, text: Redactor.redact(text), at: at)
                 turn.pages = opened + LocalPage.named(in: text).filter { !opened.contains($0) }
                 opened = []
+                turn.looked = looked; looked = []
                 // Within one turn only the latest words stand; earlier status lines are replaced.
                 // The turn keeps the id of its first words, so a view knows it as the same message while it grows
                 // (with the newest line's id it came in anew on every status line).
@@ -281,6 +299,7 @@ public extension Transcript {
                     let pages = last.pages + turn.pages.filter { !last.pages.contains($0) }
                     turns[turns.count - 1] = Turn(id: last.id, who: .assistant, text: turn.text, at: turn.at)
                     turns[turns.count - 1].pages = pages
+                    turns[turns.count - 1].looked = last.looked
                 } else { turns.append(turn) }
             }
         }

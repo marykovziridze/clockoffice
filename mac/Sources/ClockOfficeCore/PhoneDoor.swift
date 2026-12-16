@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import Security
@@ -35,7 +36,7 @@ public final class PhoneDoor: @unchecked Sendable {
         var mark: String
         var options: [String], canType: Bool, why: String?, ask: PhoneAsk?, link: String?
         /// The model it runs on and how full its context is (percent), when the status line has told.
-        var model: String? = nil, context: Int? = nil
+        var model: String? = nil, context: Int? = nil, canStop: Bool? = nil
     }
     /// The plan's limits. `on`: the user switched "Show usage and model" on. Times are sent as they are: the phone may be
     /// in another time zone.
@@ -53,7 +54,9 @@ public final class PhoneDoor: @unchecked Sendable {
         }
     }
     /// `pages`: the names of pages on this Mac that go with it; nil when pages can't be opened on the phone.
-    struct Said: Codable, Equatable { var id: String, you: Bool, text: String, pictures: Int, at: Double?, pages: [String]? = nil }
+    struct Said: Codable, Equatable { var id: String, you: Bool, text: String, pictures: Int, at: Double?, pages: [String]? = nil, looks: [Look]? = nil }
+    /// A picture Claude named or looked at: what the phone asks for it by (another one once the file changes), and its shape.
+    public struct Look: Codable, Equatable, Sendable { public var k: String, w: Int, h: Int }
     /// `digits`: how long the passcode is (0: not known), so the page can draw that many dots, as the phone's own lock does.
     struct State: Codable { var unlocked: Bool, left: Double, blocked: Bool, digits: Int }
 
@@ -93,6 +96,11 @@ public final class PhoneDoor: @unchecked Sendable {
     public var files: PhoneFiles?
     /// The pictures of the messages this phone was given, by session and message: only those can be asked for.
     private var pictures: [String: [String]] = [:]
+    /// The same for Claude's pictures and those among the changes, by the name the phone was given.
+    private var looks: [String: String] = [:], shapes: [String: Look] = [:]
+    /// What is changed in a folder, read a moment ago.
+    private var changes: [String: (Changes?, DispatchTime)] = [:]
+    static let looksPerTurn = 12
     /// Shows pages of this Mac on the phone, at an address of their own.
     private var pages: PhonePages?
     /// What can be opened from the messages this phone was given: their pages, and the words a link has to be in.
@@ -170,6 +178,12 @@ public final class PhoneDoor: @unchecked Sendable {
             let opens = lock.withLock { pages }?.isOn == true
             return .json(turns.map { t in
                 var said = Said(id: t.id, you: t.who == .you, text: Redactor.redact(t.text), pictures: t.pictures.count, at: t.at?.timeIntervalSince1970)
+                if t.who == .assistant {
+                    // The ones its words name come first; then what it looked at, the newest first.
+                    let named = Linker.pictures(in: t.text, cwd: s.cwd), all = named + t.looked.reversed().filter { !named.contains($0) }
+                    let got = all.lazy.compactMap { self.look($0) }.prefix(Self.looksPerTurn)
+                    if !got.isEmpty { said.looks = Array(got) }
+                }
                 if opens {
                     // A page linked in the words is opened there; the rest are named below them.
                     let more = t.pages.filter { if case .web(let u) = $0 { return !said.text.contains(u.absoluteString) } else { return true } }
@@ -189,6 +203,25 @@ public final class PhoneDoor: @unchecked Sendable {
             guard let page, let url = lock.withLock({ pages })?.address(for: page, unlock: token) else { return .json(Told(problem: "This page can't be opened on the phone.")) }
             onEvent?("opened page \(Redactor.redact(page.name))")
             return .json(Told(url: url))
+        case ("GET", "/api/changes"):
+            guard gate.left(token) != nil else { return Response(401) }
+            guard let s = lock.withLock({ sessions.first { $0.id == r.query["id"] } }), s.cwd.hasPrefix("/") else { return Response(404) }
+            struct Told: Codable { var git: Bool, count = 0, added = 0, removed = 0, more = 0, files: [Changes.File]? = nil }
+            let now = DispatchTime.now(), brief = r.query["brief"] == "1"
+            let kept = lock.withLock { changes[s.cwd] }
+            var c = kept.flatMap { now < $0.1 + (brief ? 15 : 3) ? $0.0 : nil }
+            if c == nil, kept.map({ now >= $0.1 + (brief ? 15 : 3) }) ?? true {
+                c = Changes.read(in: s.cwd)
+                lock.withLock { if changes.count > 50 { changes = [:] }; changes[s.cwd] = (c, .now()) }
+            }
+            guard gate.left(token) != nil else { return Response(401) }
+            guard var c else { return .json(Told(git: false)) }
+            if !brief { for i in c.files.indices { c.files[i].look = c.files[i].picture.flatMap(look) } }
+            return .json(Told(git: true, count: c.files.count + c.more, added: c.added, removed: c.removed, more: c.more, files: brief ? nil : c.files))
+        case ("GET", "/api/picture") where r.query["k"] != nil:
+            guard gate.left(token) != nil else { return Response(401) }
+            guard let p = lock.withLock({ looks[r.query["k"]!] }), let jpeg = PhoneFiles.small(p, side: r.query["big"] == "1" ? 2600 : 520) else { return Response(404) }
+            return gate.left(token) == nil ? Response(401) : Response(200, "image/jpeg", jpeg)
         case ("GET", "/api/picture"):
             guard gate.left(token) != nil else { return Response(401) }
             guard let of = r.query["id"], let turn = r.query["turn"], let n = r.query["n"].flatMap({ Int($0) }),
@@ -212,11 +245,25 @@ public final class PhoneDoor: @unchecked Sendable {
             guard push.add(at) else { return Response(400) }
             if !known { onEvent?("notifications_on") }
             return Response(200)
-        case ("POST", "/api/reply"), ("POST", "/api/option"), ("POST", "/api/decide"), ("POST", "/api/answers"), ("POST", "/api/feedback"):
+        case ("POST", "/api/reply"), ("POST", "/api/option"), ("POST", "/api/decide"), ("POST", "/api/answers"), ("POST", "/api/feedback"), ("POST", "/api/stop"):
             guard gate.left(token) != nil else { return Response(401) }
             return carryOut(r)
         default: return Response(404)
         }
+    }
+
+    /// The name the phone gets for a picture, with its shape; nil when there is none to show. By its place and when it was
+    /// written, so one drawn anew is fetched anew.
+    private func look(_ path: String) -> Look? {
+        guard Linker.pictureTypes.contains((path as NSString).pathExtension.lowercased()),
+              let a = try? FileManager.default.attributesOfItem(atPath: path), a[.type] as? FileAttributeType == .typeRegular else { return nil }
+        let pasted = path.hasPrefix(PastedPictures.folder), at = pasted ? 0 : (a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let k = SHA256.hash(data: Data("\(path)|\(at)|\(a[.size] ?? 0)".utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        if let l = lock.withLock({ shapes[k] }) { return l }
+        guard let size = PhoneFiles.shape(path) else { return nil }
+        let l = Look(k: k, w: size.0, h: size.1)
+        lock.withLock { if looks.count > 3000 { looks = [:]; shapes = [:] }; looks[k] = path; shapes[k] = l }
+        return l
     }
 
     public static let off = "To answer from here, right-click the ClockOffice icon on your Mac, open “Phone page” and switch on “Answer from the phone”."
@@ -241,6 +288,7 @@ public final class PhoneDoor: @unchecked Sendable {
         case "/api/answers":
             guard let ask = o["ask"] as? String, let picks = o["picks"] as? [[Int]], let words = o["words"] as? [String] else { return Response(400) }
             what = .answers(session: id, ask: ask, picks: picks, words: words)
+        case "/api/stop": what = .stop(session: id)
         case "/api/feedback":
             guard let ask = o["ask"] as? String, let text = o["text"] as? String else { return Response(400) }
             what = .feedback(session: id, ask: ask, text: text)
@@ -289,7 +337,7 @@ public final class PhoneDoor: @unchecked Sendable {
                    question: s.state == .asking && s.certain ? s.question.map(Redactor.redact) : nil,
                    limited: limited && s.tool == "Claude Code" && s.state == .working,
                    mark: Snapshot.mark(s.stamp), options: choice.ask == nil && choice.why == nil ? s.options.map { Redactor.redact($0.label) } : [],
-                   canType: choice.canType, why: choice.why, ask: choice.ask, link: choice.link, model: usage.models[s.id], context: usage.contexts[s.id])
+                   canType: choice.canType, why: choice.why, ask: choice.ask, link: choice.link, model: usage.models[s.id], context: usage.contexts[s.id], canStop: choice.canStop ? true : nil)
     }
 
     // MARK: The wire
@@ -411,7 +459,7 @@ public final class PhoneDoor: @unchecked Sendable {
     /// Closes the door and ends any unlock.
     public func stop() {
         gate.lockNow()
-        let (l, w, p) = lock.withLock { () -> (NWListener?, PhoneLine?, PhonePages?) in me = nil; openable = [:]; defer { listener = nil; line = nil; pages = nil }; return (listener, line, pages) }
+        let (l, w, p) = lock.withLock { () -> (NWListener?, PhoneLine?, PhonePages?) in me = nil; openable = [:]; looks = [:]; shapes = [:]; changes = [:]; defer { listener = nil; line = nil; pages = nil }; return (listener, line, pages) }
         p?.stop(); w?.close(); l?.cancel()
     }
 

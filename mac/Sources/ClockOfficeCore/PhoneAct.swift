@@ -14,6 +14,8 @@ public enum PhoneAct: Equatable, Sendable {
     case feedback(session: String, ask: String, text: String)
     /// Allow or Deny for exactly this request (for a plan: approve it, or leave it and stop).
     case decide(session: String, ask: String, allow: Bool)
+    /// Ask the session to quit. Its conversation is kept.
+    case stop(session: String)
 }
 
 /// What the phone may do with one session.
@@ -24,6 +26,8 @@ public struct PhoneChoice: Equatable, Sendable {
     public var ask: PhoneAsk?
     /// The session's page in the Claude app, where the phone can type when it cannot here (Remote Control is on).
     public var link: String?
+    /// Whether it can be asked to quit.
+    public var canStop = false
     public init(canType: Bool = false, why: String? = nil, ask: PhoneAsk? = nil, link: String? = nil) {
         self.canType = canType; self.why = why; self.ask = ask; self.link = link
     }

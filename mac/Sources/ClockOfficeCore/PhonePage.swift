@@ -168,8 +168,33 @@ enum PhonePage {
     .pages button { min-height:44px; border-radius:22px; padding:8px 18px; background:var(--fill); font-weight:600; overflow-wrap:anywhere; text-align:left; }
     .pages button:active, .here:active { opacity:.6; }
     .pic .wait { color:var(--sub); font-size:15px; }
-    .big { position:fixed; inset:0; z-index:8; background:#000; display:flex; align-items:center; justify-content:center; }
-    .big canvas { max-width:100%; max-height:100%; }
+    /* Over the page, closed by the phone's own step back too: a picture, or what is changed. */
+    .big { position:fixed; inset:0; z-index:8; background:#000; overflow:hidden; touch-action:none; }
+    .big canvas { position:absolute; left:0; top:0; transform-origin:0 0; }
+    .big .shut { position:absolute; top:calc(env(safe-area-inset-top) + 8px); right:12px; width:44px; height:44px; border-radius:50%; background:rgba(40,40,42,.72); color:#fff; display:flex; align-items:center; justify-content:center; }
+    .big .nth { position:absolute; left:0; right:0; bottom:calc(env(safe-area-inset-bottom) + 14px); text-align:center; color:#fff; font-size:15px; font-variant-numeric:tabular-nums; text-shadow:0 0 6px #000; pointer-events:none; }
+    .over { position:fixed; inset:0; z-index:7; background:var(--panel); display:flex; flex-direction:column; }
+    /* Claude's pictures, side by side, each in its own shape. */
+    .looks { display:flex; gap:8px; margin:4px -20px 12px; padding:0 20px; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; }
+    .looks::-webkit-scrollbar { display:none; }
+    .look { flex:none; height:150px; max-width:78vw; overflow:hidden; border-radius:10px; position:relative; background:var(--fill); }
+    /* An edge over the picture: a white one had none. */
+    .look::after { content:""; position:absolute; inset:0; border-radius:10px; border:1px solid var(--press); pointer-events:none; }
+    .looks.one .look { height:230px; }
+    .look canvas { display:block; width:100%; height:100%; object-fit:cover; }
+    .look:active { opacity:.7; }
+    .file { border-bottom:1px solid var(--hair); margin:0 -20px; }
+    .file > button { display:grid; grid-template-columns:1fr auto; gap:0 14px; width:100%; min-height:52px; padding:9px 20px; align-items:center; }
+    .file > button:active { background:var(--fill); }
+    .file .nm { overflow-wrap:anywhere; } .file .in { grid-column:1; color:var(--sub); font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .file .n { grid-column:2; grid-row:1; color:var(--sub); font-size:15px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .file .why { margin:0; padding:0 20px 12px; color:var(--sub); font-size:15px; }
+    .file .looks { margin:2px 0 12px; }
+    .file pre { margin:0 0 12px; overflow-x:auto; font:13px/1.5 ui-monospace, Menlo, monospace; }
+    .file pre div { width:max-content; min-width:100%; padding:0 20px; min-height:1.5em; white-space:pre; }
+    .file .add { background:rgba(46,158,91,.16); } .file .cut { background:rgba(217,45,32,.13); } .file .gap { background:var(--fill); min-height:8px; height:8px; }
+    .stop { display:block; min-height:44px; margin-top:18px; color:var(--sub); font-size:15px; }
+    .facts .open { grid-column:1 / -1; display:grid; grid-template-columns:subgrid; align-items:center; min-height:36px; margin-bottom:-6px; color:var(--ink); text-align:left; } .facts .open span:nth-child(3) { text-align:right; color:var(--sub); }
     .dock textarea { display:block; width:100%; border:0; outline:0; resize:none; background:none; color:var(--ink); font:inherit; line-height:24px; padding:6px 10px 8px; max-height:182px; caret-color:var(--ink); }
     .dock textarea::placeholder { color:var(--sub); opacity:1; }
     .dock .go { width:40px; height:40px; border-radius:50%; background:var(--ink); color:var(--panel); display:flex; align-items:center; justify-content:center; flex:none; }
@@ -225,7 +250,7 @@ enum PhonePage {
       let finger = null;
       document.addEventListener("touchstart", (e) => { finger = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
       document.addEventListener("touchmove", (e) => {
-        if (!finger || e.touches.length !== 1 || !e.cancelable || !(e.target instanceof Element) || e.target.closest(".scroll")) return;
+        if (!finger || e.touches.length !== 1 || !e.cancelable || !(e.target instanceof Element) || e.target.closest(".scroll, .big")) return;
         const down = e.touches[0].clientY - finger.y, box = e.target.closest("textarea, .door");
         // A long reply scrolls in its box, and a small screen's number pad on its page, until their ends.
         if (box && box.scrollHeight > box.clientHeight + 1 && (down > 0 ? box.scrollTop > 0 : box.scrollTop + box.clientHeight < box.scrollHeight - 1)) return;
@@ -508,11 +533,11 @@ enum PhonePage {
         if (view !== "session") return;
         place = null; dropDock(); view = "list"; openId = null; said = null; lastSaid = ""; round++; draw(); scroll.scrollTop = listScroll;
       }
-      window.addEventListener("popstate", back);
+      window.addEventListener("popstate", () => { if (!liftLast()) back(); });
 
       function drawSession() {
         const r = (rows || []).find((x) => x.id === openId);
-        const now = JSON.stringify([openId, !!rows, r && { ...r, since: 0, mark: 0 }, said, unreachable && !(rows && said), r && r.limited && resets(), sent && [sent.id, sent.text, sent.n, sent.after], limit]);
+        const now = JSON.stringify([openId, !!rows, r && { ...r, since: 0, mark: 0 }, said, unreachable && !(rows && said), halt, r && r.limited && resets(), sent && [sent.id, sent.text, sent.n, sent.after], limit]);
         const same = now === mainKey && scroll.parentNode === app; mainKey = now;
         const main = same ? null : el("main", "", trouble());
         // The line about the Mac comes and goes by itself: drawn anew with the rest, it took the keyboard away.
@@ -532,12 +557,10 @@ enum PhonePage {
             main.append(el("div", "ask", el("div", "says", `Allow ${r.ask.tool}?`), ...r.ask.parts.map((p) => el("div", "part", el("div", "name", p.name.replace(/_/g, " ")), el("pre", "", p.text))),
               r.ask.more ? el("p", "foot", r.ask.more === 1 ? "One more request after this one" : `${r.ask.more} more requests after this one`) : null));
           } else if (r.question) main.append(el("div", "ask", el("div", "says", r.question)));
+          if (r.canStop && said && r.state === "working" && halt !== r.id) main.append(button("stop", null, () => { halt = r.id; dockKey = ""; redock(); }, "Stop session"));
           if (r.limited) main.append(el("p", "foot", resets() ? `Waits until ${resets()}, when your plan's limit resets.` : "Waits until your plan's limit resets."));
         }
-        const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg"), line = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        for (const [x, v] of Object.entries({ viewBox: "0 0 12 20", width: 11, height: 19, "aria-hidden": "true" })) arrow.setAttribute(x, v);
-        for (const [x, v] of Object.entries({ d: "M10 2 2 10l8 8", fill: "none", stroke: "currentColor", "stroke-width": 2.4, "stroke-linecap": "round", "stroke-linejoin": "round" })) line.setAttribute(x, v);
-        arrow.append(line);
+        const arrow = chevron();
         const s = r ? stands(r) : "";
         app.className = r ? "screen " + r.state : "screen";
         paint(el("header", "session", el("div", `bar ${r ? r.state : ""}`, button("back", "Back to all sessions", () => history.back(), arrow), r ? dial(r.limited ? "limited" : r.state) : null,
@@ -547,7 +570,9 @@ enum PhonePage {
       // The header and the conversation are drawn anew; the message box stays the same element, so typing goes on.
       function paint(head, main, below) {
         const was = scroll.scrollTop, on = document.activeElement, n = main && on && on.tagName === "TEXTAREA" ? [...scroll.querySelectorAll("textarea")].indexOf(on) : -1;
+        const along = {}; if (main) for (const s of scroll.querySelectorAll("[data-strip]")) if (s.scrollLeft) along[s.dataset.strip] = s.scrollLeft;
         if (main) scroll.replaceChildren(main);
+        if (main) for (const s of scroll.querySelectorAll("[data-strip]")) if (along[s.dataset.strip]) s.scrollLeft = along[s.dataset.strip];
         // Other words for a question were being typed: the new field takes over where the old one was.
         if (n >= 0) { const t = scroll.querySelectorAll("textarea")[n]; if (t) { const [a, b] = [on.selectionStart, on.selectionEnd]; t.focus({ preventScroll: true }); t.setSelectionRange(a, b); } }
         if (scroll.parentNode === app && (below ? below.parentNode === app : app.children.length === 2)) app.children[0].replaceWith(head);
@@ -558,6 +583,7 @@ enum PhonePage {
       // What can be done with the open session: Allow and Deny, its own answers, a message box, or why there is nothing.
       let mainKey = "", quiz = null;
       let dock = null, dockKey = "", draft = "", began = null, problem = "", going = null, sent = null;
+      let halt = null;          // the session the user is asked about: stop it?
       let files = [];          // what goes along: { name, blob, canvas, id, state: "going" | "there" | "failed" }
       // Half-typed words and half-ticked answers, by session: they outlive the lock, a look at another session, and
       // the phone closing the page behind the user's back. Only the user's own words are kept on the phone, for a day,
@@ -588,14 +614,14 @@ enum PhonePage {
       function dropDock() {
         leave();
         keep(openId);
-        dock = null; dockKey = draft = problem = mainKey = ""; began = going = sent = quiz = null; files = [];
+        halt = changed = null; dock = null; dockKey = draft = problem = mainKey = ""; began = going = sent = quiz = null; files = [];
       }
       function dockFor(r) {
         if (!r) { if (going) clearTimeout(going.timer); going = null; dock = null; dockKey = ""; return null; }
         const asks = r.ask || r.options.length;
         // An answer waiting out its undo time belongs to the question it was pressed on.
         if (going && going.about !== (r.ask ? r.ask.id : r.mark)) { clearTimeout(going.timer); going = null; problem = "Not sent: this session moved on before your answer went out."; }
-        const key = JSON.stringify([r.id, r.ask, asks ? r.mark : 0, r.options, r.canType, r.why, problem, going && going.label]);
+        const key = JSON.stringify([r.id, r.ask, asks ? r.mark : 0, r.options, r.canType, r.why, problem, going && going.label, halt === r.id]);
         // These change while the user types: they are put in place by themselves, the box stays as it is.
         if (dock && key === dockKey) {
           for (const [cls, n] of [[".next", next(r)], [".facts", context(r)]]) { const old = dock.querySelector(cls); if (old && n) old.replaceWith(n); else if (old) old.remove(); else if (n) dock[cls === ".next" ? "prepend" : "append"](n); }
@@ -606,7 +632,12 @@ enum PhonePage {
         const bad = problem ? el("p", "problem", problem) : null, d = el("div", "dock", next(r), bad);
         if (bad) bad.setAttribute("role", "alert");
         if (going) d.append(el("div", "going", el("span", "", going.label), button("", null, () => { clearTimeout(going.timer); going = null; redock(); }, "Undo")));
-        else if (r.ask && r.ask.kind === "questions") {
+        else if (halt === r.id) {
+          const over = () => { halt = null; dockKey = ""; redock(); };
+          d.append(el("p", "why", "Stop this session? Its work ends here. The conversation is kept, and you can pick it up on your Mac."),
+            el("div", "two", button("", null, over, "Keep going"), button("yes", null, () => { over(); act("stop", { id: r.id }); }, "Stop")));
+          d.lastChild.style.marginTop = "10px";
+        } else if (r.ask && r.ask.kind === "questions") {
           if (!r.ask.whole) d.append(el("p", "why", r.why || "This can't be shown here in full. Answer it on your Mac."));
           else {
             const go = button("all", null, () => { if (complete()) act("answers", { id: r.id, ask: r.ask.id, picks: quiz.picks.map((p) => [...p]), words: quiz.words.map((w) => w.trim()) }); }, r.ask.questions.length > 1 ? "Send answers" : "Send answer");
@@ -648,8 +679,10 @@ enum PhonePage {
       }
       // The context and the model that has it, as the list has the plan's limits.
       function context(r) {
-        const full = r.context !== undefined && r.context !== null;
-        return full ? el("div", "facts", ...fact("Context", r.context, r.model || "", false)) : r.model ? el("div", "facts", el("span", "", r.model)) : null;
+        const full = r.context !== undefined && r.context !== null, c = changed && changed.id === r.id && changed.count ? changed : null;
+        const kids = full ? fact("Context", r.context, r.model || "", false) : r.model ? [el("span", "", "Model"), el("span", "", r.model), el("span")] : [];
+        if (c) kids.push(button("open", "Show what is changed", () => openChanges(r.id), el("span", "", "Changes"), el("span", "", `${c.count} file${c.count === 1 ? "" : "s"}`), el("span", "", sums(c))));
+        return kids.length ? el("div", "facts", ...kids) : null;
       }
       // A question dialog: its answers as rows to tick, and room for other words. Sent all at once.
       function questions(ask) {
@@ -685,6 +718,12 @@ enum PhonePage {
         for (const [x, v] of Object.entries({ d, fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round" })) p.setAttribute(x, v);
         s.append(p); return s;
       }
+      function chevron() {
+        const ns = "http://www.w3.org/2000/svg", arrow = document.createElementNS(ns, "svg"), line = document.createElementNS(ns, "path");
+        for (const [x, v] of Object.entries({ viewBox: "0 0 12 20", width: 11, height: 19, "aria-hidden": "true" })) arrow.setAttribute(x, v);
+        for (const [x, v] of Object.entries({ d: "M10 2 2 10l8 8", fill: "none", stroke: "currentColor", "stroke-width": 2.4, "stroke-linecap": "round", "stroke-linejoin": "round" })) line.setAttribute(x, v);
+        arrow.append(line); return arrow;
+      }
       function redock() { if (view === "session") drawSession(); }
       // As on the Mac: a press goes out after four seconds, so a slip can be taken back.
       function soon(label, about, run) {
@@ -704,12 +743,12 @@ enum PhonePage {
         if (!id) return;
         // Kept with that session's draft; they go to the Mac when it is opened again (`take`).
         const had = kept.get(id) || { text: "", began: null, quiz: null, files: [] }, more = [];
-        for (const given of list.slice(0, 4 - had.files.length)) { const f = await ready4(given); if (f.blob.size <= 8 * 1048576) more.push({ ...f, state: "failed" }); }
+        for (const given of list.slice(0, 4 - had.files.length)) { const f = await prepared(given); if (f.blob.size <= 8 * 1048576) more.push({ ...f, state: "failed" }); }
         if (openId === id) { files.push(...more); more.forEach(put); keep(id); }
         else kept.set(id, { ...had, files: [...had.files, ...more], at: Date.now() });
       });
       // A file as it goes to the Mac; a picture made smaller.
-      async function ready4(given) {
+      async function prepared(given) {
         const f = { name: given.name || "picture.jpg", blob: given, canvas: null, id: null, state: "going" };
         if (given.type.startsWith("image/")) {
           try { const s = await smaller(given); f.canvas = s.canvas; f.blob = s.blob; f.name = "picture.jpg"; } catch { /* as it is, then */ }
@@ -728,7 +767,7 @@ enum PhonePage {
           if (files.length >= 4) { tellIn("Four files at a time."); break; }
           const f = { name: given.name || "picture.jpg", blob: given, canvas: null, id: null, state: "going" };
           files.push(f); drawStrip();
-          Object.assign(f, await ready4(given));
+          Object.assign(f, await prepared(given));
           if (f.blob.size > 8 * 1048576) { files = files.filter((x) => x !== f); tellIn("That file is larger than 8 MB."); drawStrip(); continue; }
           put(f);
         }
@@ -852,11 +891,137 @@ enum PhonePage {
         for (const b of document.querySelectorAll(".pic")) if (b.dataset.key === key) b.replaceChildren(k === "none" ? el("span", "wait", "Picture (on your Mac)") : k);
         if (end) toEndNow();
       }
-      function larger(c) {
-        const copy = el("canvas"); copy.width = c.width; copy.height = c.height; copy.getContext("2d").drawImage(c, 0, 0);
-        const b = button("big", "Close the picture", () => b.remove(), copy); document.body.append(b);
+      // What lies over the page. The phone's step back closes the topmost first, not the session under it.
+      const overs = [];
+      function lay(node) { overs.push(node); document.body.append(node); history.pushState({ session: view === "session", over: true }, ""); }
+      const liftLast = () => { const n = overs.pop(); if (n) n.remove(); return !!n; };
+      const X = "M4 4l12 12M16 4 4 16";
+      const copyOf = (c) => { const k = el("canvas"); k.width = c.width; k.height = c.height; k.getContext("2d").drawImage(c, 0, 0); return k; };
+      function larger(c) { gallery([{ now: c }], 0); }
+      // Pictures over the whole screen: pinch or tap twice to come closer, drag to look round, swipe to the next one.
+      // `all`: each with what there is of it now, and where to fetch it large.
+      function gallery(all, at) {
+        const box = el("div", "big"), nth = el("div", "nth"), shut = button("shut", "Close the picture", () => history.back(), icon("0 0 20 20", 20, X));
+        box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "Picture");
+        let c = null, n = at, k = 1, fit = 1, x = 0, y = 0;
+        const put = () => {
+          const W = box.clientWidth, H = box.clientHeight, w = c.width * k, h = c.height * k;
+          x = w <= W ? (W - w) / 2 : Math.min(0, Math.max(W - w, x)); y = h <= H ? (H - h) / 2 : Math.min(0, Math.max(H - h, y));
+          c.style.transform = `translate(${x}px,${y}px) scale(${k})`;
+        };
+        const near = (to, px, py) => { to = Math.min(Math.max(to, fit), Math.max(fit * 8, 2)); x = px - (px - x) * to / k; y = py - (py - y) * to / k; k = to; put(); };
+        const set = (next) => {
+          const was = c && c.width * k, keep = c && k > fit * 1.02;
+          const old = c; c = copyOf(next); if (old) old.replaceWith(c); else box.prepend(c);
+          fit = Math.min(box.clientWidth / c.width, box.clientHeight / c.height); k = keep ? was / c.width : fit; put();
+        };
+        async function go(to) {
+          n = to; const p = all[n], mine = n; if (c) { c.remove(); c = null; }
+          nth.textContent = all.length > 1 ? `${n + 1} of ${all.length}` : "";
+          const now = p.now || shown.get(p.small); if (now instanceof HTMLCanvasElement) set(now);
+          if (!p.big) return;
+          const full = await fetchCanvas(p.big);
+          if (n !== mine || !box.isConnected) return;
+          if (full) set(full); else if (!c) nth.textContent = "This picture can't be shown.";
+        }
+        let a = null, tap = 0, moved = false;
+        const spot = (t) => t.length > 1 ? { x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2, d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) } : { x: t[0].clientX, y: t[0].clientY, d: 0 };
+        box.addEventListener("touchstart", (e) => { if (!a) moved = false; a = { ...spot(e.touches), sx: a ? a.sx : e.touches[0].clientX, many: e.touches.length > 1 || !!(a && a.many) }; }, { passive: true });
+        box.addEventListener("touchmove", (e) => {
+          e.preventDefault(); if (!a || !c) return;
+          const b = spot(e.touches); if (Math.hypot(b.x - a.x, b.y - a.y) > 6 || b.d) moved = true;
+          if (!moved) return;
+          if (k > fit * 1.02 || b.d) { x += b.x - a.x; y += b.y - a.y; if (a.d && b.d) near(k * b.d / a.d, b.x, b.y); else put(); a = { ...a, ...b }; }
+        }, { passive: false });
+        box.addEventListener("touchend", (e) => {
+          if (e.touches.length) { a = { ...a, ...spot(e.touches) }; return; }
+          const t = e.changedTouches[0], by = a ? t.clientX - a.sx : 0, many = a && a.many; a = null;
+          if (!moved && !many && c) { if (Date.now() - tap < 320) { near(k > fit * 1.02 ? fit : Math.max(fit * 2.5, 1 / devicePixelRatio), t.clientX, t.clientY); tap = 0; } else tap = Date.now(); }
+          else if (!many && k <= fit * 1.02 && Math.abs(by) > 60) { const to = n + (by < 0 ? 1 : -1); if (all[to]) go(to); }
+        });
+        box.addEventListener("touchcancel", () => { a = null; });
+        box.append(nth, shut); lay(box); go(at);
       }
-      function clearPictures() { shown.clear(); document.querySelectorAll(".big").forEach((b) => b.remove()); }
+      async function fetchCanvas(path) {
+        for (let i = 0; i < 3; i++) {
+          if (i) await pause(i * 1000);
+          if (view !== "session" || document.hidden) return null;
+          const stop = new AbortController(), t = setTimeout(() => stop.abort(), 20000);
+          try {
+            const r = await fetch(path, { cache: "no-store", credentials: "same-origin", signal: stop.signal, headers: { "X-ClockOffice": "phone" } });
+            if (r.status !== 200) return null;
+            const im = await createImageBitmap(await r.blob()), c = el("canvas");
+            c.width = im.width; c.height = im.height; c.getContext("2d").drawImage(im, 0, 0); im.close(); return c;
+          } catch { /* asked again */ } finally { clearTimeout(t); }
+        }
+        return null;
+      }
+      // Claude's pictures as a strip. Each is fetched when it comes into sight, three at a time: a long conversation has
+      // a hundred of them.
+      const waiting = []; let fetching = 0;
+      const sight = new IntersectionObserver((all) => { for (const e of all) if (e.isIntersecting) { sight.unobserve(e.target); waiting.push(e.target); } pull(); }, { rootMargin: "200px" });
+      async function pull() {
+        while (fetching < 3 && waiting.length) {
+          const b = waiting.shift(), k = b.dataset.look; if (!b.isConnected || shown.get(k)) continue;
+          fetching++; const mine = {}; shown.set(k, mine);
+          fetchCanvas("/api/picture?k=" + k).then((c) => {
+            fetching--; if (shown.get(k) === mine) { if (c) shown.set(k, c); else shown.delete(k); }
+            if (c) for (const o of document.querySelectorAll(".look")) if (o.dataset.look === k && !o.firstChild) o.append(copyOf(c));
+            pull();
+          });
+        }
+      }
+      function lookStrip(looks, id) {
+        const all = looks.map((l) => ({ small: l.k, big: `/api/picture?k=${l.k}&big=1` })), box = el("div", looks.length === 1 ? "looks one" : "looks");
+        box.dataset.strip = id;
+        looks.forEach((l, n) => {
+          const b = button("look", `Picture ${n + 1} of ${looks.length}, show it larger`, () => gallery(all, n)), c = shown.get(l.k);
+          b.dataset.look = l.k; b.style.aspectRatio = String(Math.min(2.4, Math.max(.45, l.w / l.h)));
+          if (c instanceof HTMLCanvasElement) b.append(copyOf(c)); else sight.observe(b);
+          box.append(b);
+        });
+        return box;
+      }
+      function clearPictures() { shown.clear(); waiting.length = 0; while (liftLast()) { /* all of them */ } }
+
+      // What is changed in the session's folder and not yet committed: a line at the foot, and the files behind it.
+      let changed = null, asked = 0;
+      const sums = (c) => [c.added ? `+${c.added}` : "", c.removed ? `−${c.removed}` : ""].filter(Boolean).join("  ");
+      async function countChanges(id) {
+        if (changed && changed.id === id && Date.now() - asked < 20000) return;
+        asked = Date.now(); if (!changed || changed.id !== id) changed = { id, count: 0 };
+        const r = await call(`changes?id=${encodeURIComponent(id)}&brief=1`);
+        if (r && r.status === 200 && view === "session" && openId === id) { changed = { ...r.data, id }; redock(); }
+      }
+      async function openChanges(id) {
+        const main = el("main", "", el("p", "empty", "Loading…")), body = el("div", "scroll", main), h = el("h1", "", "Changes");
+        const page = el("div", "over", el("header", "", el("div", "bar", button("back", "Back to the session", () => history.back(), chevron()), el("div", "who", h))), body);
+        lay(page);
+        const r = await call(`changes?id=${encodeURIComponent(id)}`, undefined, 20000);
+        if (!page.isConnected) return;
+        if (r && r.status === 401) return forget("Locked again. Enter your passcode.");
+        if (!r || r.status !== 200) { main.replaceChildren(el("p", "empty", "Can't reach your Mac.")); return; }
+        const c = r.data;
+        if (!c.git || !c.files.length) { main.replaceChildren(el("p", "empty", c.git ? "Nothing is changed since the last commit." : "This folder has no git history to compare with.")); return; }
+        h.textContent = `${c.count} file${c.count === 1 ? "" : "s"} changed`;
+        main.replaceChildren(...c.files.map((f) => {
+          const cut = f.path.lastIndexOf("/"), box = el("div", "file"); let open = null;
+          const b = button("", null, () => {
+            if (open) { open.remove(); open = null; } else { open = el("div", "", ...inside(f)); box.append(open); }
+            b.setAttribute("aria-expanded", !!open);
+          }, el("span", "nm", f.path.slice(cut + 1)), el("span", "n", f.kind === "changed" || f.kind === "renamed" ? sums(f) || f.kind : f.kind + (f.added && f.kind === "new" ? `  +${f.added}` : "")), cut > 0 ? el("span", "in", f.path.slice(0, cut)) : null);
+          b.setAttribute("aria-expanded", "false"); box.append(b);
+          if (c.files.length === 1 || f.look) b.click();
+          return box;
+        }), ...(c.more ? [el("p", "foot", `${c.more} more files, on your Mac.`)] : []));
+      }
+      function inside(f) {
+        const out = [];
+        if (f.look) out.push(lookStrip([f.look], f.path));
+        if (f.lines && f.lines.length) out.push(el("pre", "", ...f.lines.map((l) => el("div", l === "" ? "gap" : l[0] === "+" ? "add" : l[0] === "-" ? "cut" : "", l))));
+        if (f.why) out.push(el("p", "why", f.why));
+        return out.length ? out : [el("p", "why", "No lines to show.")];
+      }
       const lastYou = () => { const y = (said || []).filter((t) => t.you).pop(); return y ? y.id : ""; };
 
       function message(t) {
@@ -868,6 +1033,7 @@ enum PhonePage {
           speaking = t.pages ? t.id : null;
           box.append(...blocks(t.text));
           speaking = null;
+          if (t.looks) box.append(lookStrip(t.looks, t.id));
           if (t.pages && t.pages.length) box.append(el("div", "pages", ...t.pages.map((name, n) => button("", null, () => openPage(t.id, { n }), "Open ", name))));
         }
         return box;
@@ -995,6 +1161,7 @@ enum PhonePage {
           place = null;
         }
         if (resume && view === "list") reopen();
+        if (view === "session" && openId === id && list) countChanges(id);
       }
 
       const glass = window.visualViewport;
