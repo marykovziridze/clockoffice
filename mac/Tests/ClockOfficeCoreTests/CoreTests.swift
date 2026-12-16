@@ -1576,6 +1576,7 @@ func procStart(_ d: Date) -> String {
     // Read again: the same file, not a second copy.
     #expect(Transcript.recent(file: file.path, limit: 8).first?.pictures.first == first)
     #expect(try FileManager.default.contentsOfDirectory(atPath: PastedPictures.folder).count == 1)
+    try thePicturesClaudeLookedAtBelongToItsWords()
 }
 
 @Test func aClickOnALinkNeverRunsAnything() {

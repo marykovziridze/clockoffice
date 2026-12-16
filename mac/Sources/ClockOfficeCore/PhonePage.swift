@@ -86,18 +86,18 @@ enum PhonePage {
     .back { width:32px; height:44px; margin-left:-10px; display:flex; align-items:center; justify-content:center; }
     main { max-width:720px; margin:0 auto; padding:0 max(20px, env(safe-area-inset-right)) 28px max(20px, env(safe-area-inset-left)); }
 
-    .row { display:grid; grid-template-columns:30px 1fr auto; column-gap:14px; width:calc(100% + 40px); margin:0 -20px; padding:12px 20px; align-items:start; }
+    .row { display:grid; grid-template-columns:30px 1fr auto; column-gap:14px; width:calc(100% + 40px); margin:0 -20px; padding:14px 20px; align-items:start; }
     .row:active { background:var(--fill); }
-    .row .project { grid-column:2 / 4; color:var(--sub); font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .row .project { grid-column:2 / 4; color:var(--sub); font-size:15px; line-height:20px; margin-bottom:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .row .dial { grid-column:1; margin-top:-3px; }
     .row .title { overflow-wrap:anywhere; }
     .row .age { color:var(--sub); font-size:15px; line-height:24px; white-space:nowrap; font-variant-numeric:tabular-nums; }
-    .row .line { grid-column:2 / 4; margin-top:2px; overflow-wrap:anywhere; }
+    .row .line { grid-column:2 / 4; margin-top:4px; overflow-wrap:anywhere; }
     .row.asking .title { font-weight:600; }
     .row.asking .age { color:var(--accent); font-weight:600; }
     .row.done .title { color:var(--sub); }
     .row.done .line { color:var(--sub); font-size:15px; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
-    main > .row:first-of-type { margin-top:8px; }
+    main > .row:first-of-type { margin-top:6px; }
     .asking + .working, .asking + .done, .working + .done { margin-top:13px; position:relative; }
     .asking + .working::before, .asking + .done::before, .working + .done::before { content:""; position:absolute; top:-7px; left:64px; right:0; height:1px; background:var(--hair); }
 
@@ -105,18 +105,22 @@ enum PhonePage {
     .tell button { flex:none; min-height:44px; padding:0 4px; font-size:17px; font-weight:600; color:var(--ink); }
     .empty { color:var(--sub); padding:28px 0; margin:0; }
     .trouble { margin:0 -20px; padding:10px 20px; background:var(--fill); font-size:15px; }
-    .said { margin:18px 0; overflow-wrap:anywhere; }
-    .said.you { margin-left:auto; width:fit-content; max-width:84%; background:var(--bubble); border-radius:20px; padding:9px 15px; }
+    .said { margin:24px 0; overflow-wrap:anywhere; }
+    .said.you { margin-left:auto; width:fit-content; max-width:84%; background:var(--bubble); border-radius:20px; padding:8px 16px; }
     .said > :first-child { margin-top:0 } .said > :last-child { margin-bottom:0 }
-    .said p, .said ul, .said ol { margin:0 0 11px; } .said ul, .said ol { padding-left:22px; } .said li { margin:4px 0; }
-    .said h3 { font-size:17px; margin:18px 0 6px; }
+    .said p, .said ul, .said ol { margin:0 0 12px; } .said ul, .said ol { padding-left:20px; } .said li { margin:6px 0; }
+    .said h3 { font-size:17px; margin:24px 0 4px; }
     .said code { font:14px/1.45 ui-monospace, Menlo, monospace; background:var(--fill); border-radius:4px; padding:1px 4px; }
-    .said pre { margin:0 -20px 11px; padding:10px 20px; background:var(--fill); overflow-x:auto; }
+    .said pre { margin:0 -20px 12px; padding:10px 20px; background:var(--fill); overflow-x:auto; }
     .said pre code { background:none; padding:0; white-space:pre; overflow-wrap:normal; }
     .said a { color:var(--accent); } .said .mac { color:var(--sub); font-size:15px; } .said .you a, .said.you a { color:inherit; } .said .here { color:var(--accent); }
     .said .pics { color:var(--sub); font-size:15px; }
-    .ask { margin:22px 0 0; padding-top:16px; border-top:1px solid var(--hair); overflow-wrap:anywhere; }
+    .ask { margin:24px 0 0; padding-top:20px; border-top:1px solid var(--hair); overflow-wrap:anywhere; }
     .ask .says { font-weight:600; white-space:pre-wrap; }
+    /* Claude is at work: the Mac's three dots, one soft wave across them. */
+    .think { display:flex; align-items:center; gap:5px; height:24px; margin:24px 0 0; }
+    .think i { width:7px; height:7px; border-radius:50%; background:var(--sub); opacity:.35; animation:think 1.2s linear infinite; }
+    @keyframes think { 12.5% { opacity:.81; transform:translateY(-1.4px) } 25% { opacity:1; transform:translateY(-2px) } 37.5% { opacity:.81; transform:translateY(-1.4px) } 50%, 100% { opacity:.35; transform:none } }
     .foot { color:var(--sub); font-size:15px; margin:22px 0 0; }
     .more { min-height:44px; margin-top:8px; color:var(--sub); font-size:15px; }
 
@@ -131,15 +135,15 @@ enum PhonePage {
     .dock > * + .facts { margin-top:12px; }
     /* With the keyboard up the room is for the conversation. */
     .typing .dock .facts, .typing .dock .next { display:none; }
-    .dock .next { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; margin:-6px 0 6px; font-weight:600; }
+    .dock .next { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; margin:-8px 0 4px; font-weight:600; }
     .dock .next span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .dock .next i { font-style:normal; font-weight:400; color:var(--accent); font-variant-numeric:tabular-nums; }
     .none { margin:20px 0 0; padding-top:14px; border-top:1px solid var(--hair); color:var(--sub); font-size:15px; }
     .tell + .none { margin-top:6px; padding-top:0; border-top:0; }
 
     /* The same message box and answers as the Mac's window. */
     .dock { flex:none; width:100%; background:var(--panel); border-top:1px solid var(--hair); max-width:720px; margin:0 auto;
-      padding:12px max(20px, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 12px) max(20px, env(safe-area-inset-left)); }
-    .typing .dock { padding-bottom:10px; }
+      padding:12px max(20px, env(safe-area-inset-right)) max(14px, calc(env(safe-area-inset-bottom) - 8px)) max(20px, env(safe-area-inset-left)); }
+    .typing .dock { padding-bottom:12px; }
     .dock .why { margin:0; color:var(--sub); font-size:15px; }
     .dock .problem { margin:0 0 10px; color:var(--accent); font-size:15px; }
     .dock .picks { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
@@ -151,10 +155,12 @@ enum PhonePage {
     .dock button:active { opacity:.6; }
     .dock .going { display:flex; align-items:center; justify-content:space-between; gap:14px; min-height:50px; }
     .dock .going button { min-height:44px; font-weight:600; padding:0 4px; }
-    .dock .box { background:var(--fill); border-radius:24px; padding:8px; }
-    .dock .box .tools { display:flex; align-items:center; justify-content:space-between; }
+    .dock .box { display:grid; grid-template-columns:auto 1fr auto; align-items:end; background:var(--fill); border-radius:24px; padding:4px; }
+    .dock .box .tools { display:contents; } .dock .box .tools span { display:none; }
+    .dock .box textarea { grid-column:1 / 3; grid-row:2; padding-left:14px; } .dock .box:has(.plus) textarea { grid-column:2; padding-left:10px; }
+    .dock .box .plus { grid-column:1; grid-row:2; } .dock .box .go { grid-column:3; grid-row:2; }
     .dock .plus { background:var(--panel); width:40px; height:40px; flex:none; display:flex; align-items:center; justify-content:center; border-radius:50%; }
-    .dock .strip { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:4px; } .dock .strip:empty { display:none; }
+    .dock .strip { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; padding:6px 6px 8px; } .dock .strip:empty { display:none; }
     .dock .one { position:relative; max-width:100%; }
     .dock .one canvas { display:block; width:80px; height:80px; object-fit:cover; border-radius:16px; }
     .dock .one .paper { display:block; max-width:220px; padding:0 42px 0 14px; line-height:44px; border-radius:16px; background:var(--panel); font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -168,14 +174,13 @@ enum PhonePage {
     .pages button { min-height:44px; border-radius:22px; padding:8px 18px; background:var(--fill); font-weight:600; overflow-wrap:anywhere; text-align:left; }
     .pages button:active, .here:active { opacity:.6; }
     .pic .wait { color:var(--sub); font-size:15px; }
-    /* Over the page, closed by the phone's own step back too: a picture, or what is changed. */
+    /* Over the page, closed by the phone's own step back too: a picture. */
     .big { position:fixed; inset:0; z-index:8; background:#000; overflow:hidden; touch-action:none; }
     .big canvas { position:absolute; left:0; top:0; transform-origin:0 0; }
     .big .shut { position:absolute; top:calc(env(safe-area-inset-top) + 8px); right:12px; width:44px; height:44px; border-radius:50%; background:rgba(40,40,42,.72); color:#fff; display:flex; align-items:center; justify-content:center; }
     .big .nth { position:absolute; left:0; right:0; bottom:calc(env(safe-area-inset-bottom) + 14px); text-align:center; color:#fff; font-size:15px; font-variant-numeric:tabular-nums; text-shadow:0 0 6px #000; pointer-events:none; }
-    .over { position:fixed; inset:0; z-index:7; background:var(--panel); display:flex; flex-direction:column; }
     /* Claude's pictures, side by side, each in its own shape. */
-    .looks { display:flex; gap:8px; margin:4px -20px 12px; padding:0 20px; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; }
+    .looks { display:flex; gap:8px; margin:16px -20px 0; padding:0 20px; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; }
     .looks::-webkit-scrollbar { display:none; }
     .look { flex:none; height:150px; max-width:78vw; overflow:hidden; border-radius:10px; position:relative; background:var(--fill); }
     /* An edge over the picture: a white one had none. */
@@ -183,25 +188,14 @@ enum PhonePage {
     .looks.one .look { height:230px; }
     .look canvas { display:block; width:100%; height:100%; object-fit:cover; }
     .look:active { opacity:.7; }
-    .file { border-bottom:1px solid var(--hair); margin:0 -20px; }
-    .file > button { display:grid; grid-template-columns:1fr auto; gap:0 14px; width:100%; min-height:52px; padding:9px 20px; align-items:center; }
-    .file > button:active { background:var(--fill); }
-    .file .nm { overflow-wrap:anywhere; } .file .in { grid-column:1; color:var(--sub); font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .file .n { grid-column:2; grid-row:1; color:var(--sub); font-size:15px; font-variant-numeric:tabular-nums; white-space:nowrap; }
-    .file .why { margin:0; padding:0 20px 12px; color:var(--sub); font-size:15px; }
-    .file .looks { margin:2px 0 12px; }
-    .file pre { margin:0 0 12px; overflow-x:auto; font:13px/1.5 ui-monospace, Menlo, monospace; }
-    .file pre div { width:max-content; min-width:100%; padding:0 20px; min-height:1.5em; white-space:pre; }
-    .file .add { background:rgba(46,158,91,.16); } .file .cut { background:rgba(217,45,32,.13); } .file .gap { background:var(--fill); min-height:8px; height:8px; }
-    .stop { display:block; min-height:44px; margin-top:18px; color:var(--sub); font-size:15px; }
-    .facts .open { grid-column:1 / -1; display:grid; grid-template-columns:subgrid; align-items:center; min-height:36px; margin-bottom:-6px; color:var(--ink); text-align:left; } .facts .open span:nth-child(3) { text-align:right; color:var(--sub); }
-    .dock textarea { display:block; width:100%; border:0; outline:0; resize:none; background:none; color:var(--ink); font:inherit; line-height:24px; padding:6px 10px 8px; max-height:182px; caret-color:var(--ink); }
+
+    .dock textarea { display:block; width:100%; border:0; outline:0; resize:none; background:none; color:var(--ink); font:inherit; line-height:24px; padding:8px 10px; max-height:184px; caret-color:var(--ink); }
     .dock textarea::placeholder { color:var(--sub); opacity:1; }
     .dock .go { width:40px; height:40px; border-radius:50%; background:var(--ink); color:var(--panel); display:flex; align-items:center; justify-content:center; flex:none; }
     .dock .go:disabled { opacity:.3; }
     .dock .all { width:100%; min-height:50px; border-radius:25px; background:var(--ink); color:var(--panel); font-weight:600; text-align:center; }
     .dock .all:disabled { opacity:.3; }
-    .dock .two + .box { margin-top:10px; }
+    .dock .two + .box { margin-top:12px; }
     .dock .why a { color:var(--ink); font-weight:600; }
     .asks { margin-top:26px; } .asks:first-child { margin-top:0; }
     .asks .says { margin-bottom:6px; } .asks .many { color:var(--sub); font-size:15px; margin-bottom:4px; }
@@ -214,8 +208,8 @@ enum PhonePage {
     .asks button[aria-pressed=true] svg { visibility:visible; }
     .asks textarea { display:block; width:calc(100% + 40px); margin:0 -20px; padding:12px 20px; border:0; border-top:1px solid var(--hair); border-bottom:1px solid var(--hair); border-radius:0; outline:0; resize:none; background:none; color:var(--ink); font:inherit; line-height:24px; caret-color:var(--ink); }
     .asks textarea::placeholder { color:var(--sub); opacity:1; }
-    .part { margin:14px 0 0; } .part .name { color:var(--sub); font-size:15px; }
-    .part pre { margin:4px -20px 0; padding:10px 20px; background:var(--fill); font:14px/1.45 ui-monospace, Menlo, monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .part { margin:16px 0 0; } .part .name { color:var(--sub); font-size:15px; }
+    .part pre { margin:6px -20px 0; padding:12px 20px; background:var(--fill); font:14px/1.45 ui-monospace, Menlo, monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
 
     .door { height:100vh; height:100dvh; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; align-items:center; justify-content:center; user-select:none; -webkit-user-select:none;
       padding:calc(env(safe-area-inset-top) + 16px) 24px calc(env(safe-area-inset-bottom) + 16px); text-align:center; }
@@ -243,7 +237,7 @@ enum PhonePage {
     .keys .dim { color:var(--sub); opacity:.6; }
     .keys button[hidden] { display:block; visibility:hidden; }
     @media (max-height: 640px) { .door .dial { display:none } .keys { gap:8px 22px; } .dots { margin-bottom:20px; } }
-    @media (prefers-reduced-motion: reduce) { .dial *, .dots { animation:none !important } .dial .shine { opacity:.8 } }
+    @media (prefers-reduced-motion: reduce) { .dial *, .dots, .think i { animation:none !important } .think i { opacity:.7 } .dial .shine { opacity:.8 } }
     """#
 
     static let js = #"""
@@ -563,7 +557,7 @@ enum PhonePage {
 
       function drawSession() {
         const r = (rows || []).find((x) => x.id === openId);
-        const now = JSON.stringify([openId, !!rows, r && { ...r, since: 0, mark: 0 }, said, unreachable && !(rows && said), halt, r && r.limited && resets(), sent && [sent.id, sent.text, sent.n, sent.after], limit]);
+        const now = JSON.stringify([openId, !!rows, r && { ...r, since: 0, mark: 0 }, said, unreachable && !(rows && said), r && r.limited && resets(), sent && [sent.id, sent.text, sent.n, sent.after], limit]);
         const same = now === mainKey && scroll.parentNode === app; mainKey = now;
         const main = same ? null : el("main", "", trouble());
         // The line about the Mac comes and goes by itself: drawn anew with the rest, it took the keyboard away.
@@ -577,20 +571,21 @@ enum PhonePage {
             for (const t of said) main.append(message(t));
           }
           if (sent && sent.id === r.id) { if (lastYou() !== sent.after) sent = null; else main.append(message({ you: true, text: sent.text, pictures: 0, shots: sent.shots || [], n: sent.n || 0 })); }
+          if (said && !r.limited && (r.state === "working" || (sent && sent.id === r.id))) main.append(thinking());
           if (r.ask && r.ask.kind === "questions") main.append(el("div", "ask", ...questions(r.ask)));
           else if (r.ask && r.ask.kind === "plan") main.append(el("div", "ask said", el("div", "says", "Approve this plan?"), ...blocks(r.ask.plan || "")));
           else if (r.ask) {
             main.append(el("div", "ask", el("div", "says", `Allow ${r.ask.tool}?`), ...r.ask.parts.map((p) => el("div", "part", el("div", "name", p.name.replace(/_/g, " ")), el("pre", "", p.text))),
               r.ask.more ? el("p", "foot", r.ask.more === 1 ? "One more request after this one" : `${r.ask.more} more requests after this one`) : null));
           } else if (r.question) main.append(el("div", "ask", el("div", "says", r.question)));
-          if (r.canStop && said && r.state === "working" && halt !== r.id) main.append(button("stop", null, () => { halt = r.id; dockKey = ""; redock(); }, "Stop session"));
           if (r.limited) main.append(el("p", "foot", resets() ? `Waits until ${resets()}, when your plan's limit resets.` : "Waits until your plan's limit resets."));
         }
         const arrow = chevron();
-        const s = r ? stands(r) : "";
+        // At work, the dial and the dots in the conversation say it.
+        const s = r && (r.state !== "working" || r.limited) ? stands(r) : "";
         app.className = r ? "screen " + r.state : "screen";
         paint(el("header", "session", el("div", `bar ${r ? r.state : ""}`, button("back", "Back to all sessions", () => history.back(), arrow), r ? dial(r.limited ? "limited" : r.state) : null,
-          el("div", "who", el("h1", "", r ? r.title : rows ? "Ended" : ""), r ? el("div", "stands", s[0].toUpperCase() + s.slice(1)) : null), lockButton())), main, dockFor(r));
+          el("div", "who", el("h1", "", r ? r.title : rows ? "Ended" : ""), s ? el("div", "stands", s[0].toUpperCase() + s.slice(1)) : null), lockButton())), main, dockFor(r));
       }
 
       // The header and the conversation are drawn anew; the message box stays the same element, so typing goes on.
@@ -609,7 +604,6 @@ enum PhonePage {
       // What can be done with the open session: Allow and Deny, its own answers, a message box, or why there is nothing.
       let mainKey = "", quiz = null;
       let dock = null, dockKey = "", draft = "", began = null, problem = "", going = null, sent = null;
-      let halt = null;          // the session the user is asked about: stop it?
       let files = [];          // what goes along: { name, blob, canvas, id, state: "going" | "there" | "failed" }
       // Half-typed words and half-ticked answers, by session: they outlive the lock, a look at another session, and
       // the phone closing the page behind the user's back. Only the user's own words are kept on the phone, for a day,
@@ -640,14 +634,14 @@ enum PhonePage {
       function dropDock() {
         leave();
         keep(openId);
-        halt = changed = null; dock = null; dockKey = draft = problem = mainKey = ""; began = going = sent = quiz = null; files = [];
+        dock = null; dockKey = draft = problem = mainKey = ""; began = going = sent = quiz = null; files = [];
       }
       function dockFor(r) {
         if (!r) { if (going) clearTimeout(going.timer); going = null; dock = null; dockKey = ""; return null; }
         const asks = r.ask || r.options.length;
         // An answer waiting out its undo time belongs to the question it was pressed on.
         if (going && going.about !== (r.ask ? r.ask.id : r.mark)) { clearTimeout(going.timer); going = null; problem = "Not sent: this session moved on before your answer went out."; }
-        const key = JSON.stringify([r.id, r.ask, asks ? r.mark : 0, r.options, r.canType, r.why, problem, going && going.label, halt === r.id]);
+        const key = JSON.stringify([r.id, r.ask, asks ? r.mark : 0, r.options, r.canType, r.why, problem, going && going.label]);
         // These change while the user types: they are put in place by themselves, the box stays as it is.
         if (dock && key === dockKey) {
           for (const [cls, n] of [[".next", next(r)], [".facts", context(r)]]) { const old = dock.querySelector(cls); if (old && n) old.replaceWith(n); else if (old) old.remove(); else if (n) dock[cls === ".next" ? "prepend" : "append"](n); }
@@ -658,12 +652,7 @@ enum PhonePage {
         const bad = problem ? el("p", "problem", problem) : null, d = el("div", "dock", next(r), bad);
         if (bad) bad.setAttribute("role", "alert");
         if (going) d.append(el("div", "going", el("span", "", going.label), button("", null, () => { clearTimeout(going.timer); going = null; redock(); }, "Undo")));
-        else if (halt === r.id) {
-          const over = () => { halt = null; dockKey = ""; redock(); };
-          d.append(el("p", "why", "Stop this session? Its work ends here. The conversation is kept, and you can pick it up on your Mac."),
-            el("div", "two", button("", null, over, "Keep going"), button("yes", null, () => { over(); act("stop", { id: r.id }); }, "Stop")));
-          d.lastChild.style.marginTop = "10px";
-        } else if (r.ask && r.ask.kind === "questions") {
+        else if (r.ask && r.ask.kind === "questions") {
           if (!r.ask.whole) d.append(el("p", "why", r.why || "This can't be shown here in full. Answer it on your Mac."));
           else {
             const go = button("all", null, () => { if (complete()) act("answers", { id: r.id, ask: r.ask.id, picks: quiz.picks.map((p) => [...p]), words: quiz.words.map((w) => w.trim()) }); }, r.ask.questions.length > 1 ? "Send answers" : "Send answer");
@@ -705,9 +694,8 @@ enum PhonePage {
       }
       // The context and the model that has it, as the list has the plan's limits.
       function context(r) {
-        const full = r.context !== undefined && r.context !== null, c = changed && changed.id === r.id && changed.count ? changed : null;
+        const full = r.context !== undefined && r.context !== null;
         const kids = full ? fact("Context", r.context, r.model || "", false) : r.model ? [el("span", "", "Model"), el("span", "", r.model), el("span")] : [];
-        if (c) kids.push(button("open", "Show what is changed", () => openChanges(r.id), el("span", "", "Changes"), el("span", "", `${c.count} file${c.count === 1 ? "" : "s"}`), el("span", "", sums(c))));
         return kids.length ? el("div", "facts", ...kids) : null;
       }
       // A question dialog: its answers as rows to tick, and room for other words. Sent all at once.
@@ -827,7 +815,12 @@ enum PhonePage {
         t.rows = 1; t.value = draft; t.placeholder = hint || (r.state === "asking" ? "Type a reply" : "Message"); t.maxLength = 2000; t.setAttribute("aria-label", t.placeholder);
         go.append(icon("0 0 20 20", 20, "M10 17V4M4 9.5 10 3.5l6 6"));
         const ready = () => !files.some((f) => f.state !== "there") && (t.value.trim() || (!out && files.length));
-        const fit = () => { go.disabled = !ready(); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; };
+        const fit = () => {
+          // The box grows over the conversation: who reads its end keeps it in sight.
+          const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
+          go.disabled = !ready(); t.style.height = "auto"; t.style.height = t.scrollHeight + "px";
+          if (atEnd && view === "session") toEndNow();
+        };
         t.addEventListener("input", () => {
           // The question as it stood when the first letter was typed is the one this answers.
           const now = (rows || []).find((x) => x.id === openId);
@@ -1010,46 +1003,15 @@ enum PhonePage {
       }
       function clearPictures() { shown.clear(); waiting.length = 0; while (liftLast()) { /* all of them */ } }
 
-      // What is changed in the session's folder and not yet committed: a line at the foot, and the files behind it.
-      let changed = null, asked = 0;
-      const sums = (c) => [c.added ? `+${c.added}` : "", c.removed ? `−${c.removed}` : ""].filter(Boolean).join("  ");
-      async function countChanges(id) {
-        if (changed && changed.id === id && Date.now() - asked < 20000) return;
-        asked = Date.now(); if (!changed || changed.id !== id) changed = { id, count: 0 };
-        const r = await call(`changes?id=${encodeURIComponent(id)}&brief=1`);
-        if (r && r.status === 200 && view === "session" && openId === id) { changed = { ...r.data, id }; redock(); }
-      }
-      async function openChanges(id) {
-        const main = el("main", "", el("p", "empty", "Loading…")), body = el("div", "scroll", main), h = el("h1", "", "Changes");
-        const page = el("div", "over", el("header", "", el("div", "bar", button("back", "Back to the session", () => history.back(), chevron()), el("div", "who", h))), body);
-        lay(page);
-        const r = await call(`changes?id=${encodeURIComponent(id)}`, undefined, 20000);
-        if (!page.isConnected) return;
-        if (r && r.status === 401) return forget("Locked again. Enter your passcode.");
-        if (!r || r.status !== 200) { main.replaceChildren(el("p", "empty", "Can't reach your Mac.")); return; }
-        const c = r.data;
-        if (!c.git || !c.files.length) { main.replaceChildren(el("p", "empty", c.git ? "Nothing is changed since the last commit." : "This folder has no git history to compare with.")); return; }
-        h.textContent = `${c.count} file${c.count === 1 ? "" : "s"} changed`;
-        main.replaceChildren(...c.files.map((f) => {
-          const cut = f.path.lastIndexOf("/"), box = el("div", "file"); let open = null;
-          const b = button("", null, () => {
-            if (open) { open.remove(); open = null; } else { open = el("div", "", ...inside(f)); box.append(open); }
-            b.setAttribute("aria-expanded", !!open);
-          }, el("span", "nm", f.path.slice(cut + 1)), el("span", "n", f.kind === "changed" || f.kind === "renamed" ? sums(f) || f.kind : f.kind + (f.added && f.kind === "new" ? `  +${f.added}` : "")), cut > 0 ? el("span", "in", f.path.slice(0, cut)) : null);
-          b.setAttribute("aria-expanded", "false"); box.append(b);
-          if (c.files.length === 1 || f.look) b.click();
-          return box;
-        }), ...(c.more ? [el("p", "foot", `${c.more} more files, on your Mac.`)] : []));
-      }
-      function inside(f) {
-        const out = [];
-        if (f.look) out.push(lookStrip([f.look], f.path));
-        if (f.lines && f.lines.length) out.push(el("pre", "", ...f.lines.map((l) => el("div", l === "" ? "gap" : l[0] === "+" ? "add" : l[0] === "-" ? "cut" : "", l))));
-        if (f.why) out.push(el("p", "why", f.why));
-        return out.length ? out : [el("p", "why", "No lines to show.")];
-      }
       const lastYou = () => { const y = (said || []).filter((t) => t.you).pop(); return y ? y.id : ""; };
 
+      // The conversation is drawn anew with every word that comes in: the wave goes on where it was, by the clock.
+      function thinking() {
+        const box = el("div", "think", el("i"), el("i"), el("i"));
+        box.setAttribute("role", "img"); box.setAttribute("aria-label", "Claude is working");
+        [...box.children].forEach((d, i) => { d.style.animationDelay = `${-((Date.now() % 1200) + (3 - i) * 216) % 1200}ms`; });
+        return box;
+      }
       function message(t) {
         const box = el("div", t.you ? "said you" : "said");
         if (t.shots) { for (const c of t.shots) { const k = el("canvas"); k.width = c.width; k.height = c.height; k.getContext("2d").drawImage(c, 0, 0); box.append(el("span", "pic", k)); } if (t.n > t.shots.length) box.append(el("p", "pics", t.n - t.shots.length === 1 ? "1 file" : `${t.n - t.shots.length} files`)); }
@@ -1187,7 +1149,6 @@ enum PhonePage {
           place = null;
         }
         if (resume && view === "list") reopen();
-        if (view === "session" && openId === id && list) countChanges(id);
       }
 
       const glass = window.visualViewport;
