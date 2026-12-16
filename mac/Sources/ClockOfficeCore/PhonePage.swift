@@ -33,7 +33,9 @@ enum PhonePage {
 
     /// The page as it is sent: its look and its code within it, so one request brings all of it. Apart, a lost one of
     /// the three left a white screen. The policy names both by their hash; nothing else on the page can run.
+    static let edition = SHA256.hash(data: Data((css + js).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     static let whole = html
+        .replacingOccurrences(of: "<title>", with: #"<meta name="page" content="\#(edition)">"# + "\n<title>")
         .replacingOccurrences(of: #"<link rel="stylesheet" href="/app.css">"#, with: "<style>" + css + "</style>")
         .replacingOccurrences(of: #"<script src="/app.js"></script>"#, with: "<script>" + js + "</script>")
     static let hashes: (js: String, css: String) = {
@@ -162,7 +164,7 @@ enum PhonePage {
     .dock .going button { min-height:44px; font-weight:600; padding:0 4px; }
     .dock .box { display:grid; grid-template-columns:auto 1fr auto; align-items:end; background:var(--fill); border-radius:24px; padding:4px; }
     .dock .box .tools { display:contents; } .dock .box .tools span { display:none; }
-    .dock .box textarea { grid-column:1 / 3; grid-row:2; padding-left:14px; } .dock .box:has(.plus) textarea { grid-column:2; padding-left:10px; }
+    .dock .box textarea { grid-column:1 / 3; grid-row:2; } .dock .box:has(.plus) textarea { grid-column:2; }
     .dock .box .plus { grid-column:1; grid-row:2; } .dock .box .go { grid-column:3; grid-row:2; }
     .dock .plus { background:var(--panel); width:40px; height:40px; flex:none; display:flex; align-items:center; justify-content:center; border-radius:50%; }
     .dock .strip { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; padding:6px 6px 8px; } .dock .strip:empty { display:none; }
@@ -194,7 +196,8 @@ enum PhonePage {
     .look canvas { display:block; width:100%; height:100%; object-fit:cover; }
     .look:active { opacity:.7; }
 
-    .dock textarea { display:block; width:100%; border:0; outline:0; resize:none; background:none; color:var(--ink); font:inherit; line-height:24px; padding:8px 10px; max-height:184px; caret-color:var(--ink); }
+    .gauge { position:absolute; left:0; top:0; height:0; visibility:hidden; overflow:hidden; pointer-events:none; }
+    .dock textarea, .gauge { display:block; width:100%; border:0; outline:0; resize:none; background:none; color:var(--ink); font:inherit; line-height:24px; padding:8px 10px; max-height:184px; caret-color:var(--ink); }
     .dock textarea::placeholder { color:var(--sub); opacity:1; }
     .dock .go { width:40px; height:40px; border-radius:50%; background:var(--ink); color:var(--panel); display:flex; align-items:center; justify-content:center; flex:none; }
     .dock .go:disabled { opacity:.3; }
@@ -507,6 +510,20 @@ enum PhonePage {
         }, "Lock ", t);
       }
 
+      // What is on the screen stays there: a row, a message, the header are made again only when what they show has changed,
+      // and only they. Drawn anew as a whole every few seconds, the page stopped a scroll under the finger, lost a tap,
+      // moved the conversation and started every dial over.
+      const nodes = new Map(); let turnNo = 0;
+      function stay(key, shows, make) {
+        const sig = JSON.stringify(shows), had = nodes.get(key);
+        if (had && had.sig === sig) { had.turn = turnNo; return had.node; }
+        const node = make(); nodes.set(key, { sig, node, turn: turnNo }); return node;
+      }
+      function fill(into, kids) {
+        const want = new Set(kids);
+        for (const c of [...into.childNodes]) if (!want.has(c)) c.remove();
+        kids.forEach((k, i) => { if (into.childNodes[i] !== k) into.insertBefore(k, into.childNodes[i] || null); });
+      }
       function draw() {
         if (view === "list") drawList(); else if (view === "session") drawSession();
       }
@@ -516,24 +533,23 @@ enum PhonePage {
       function adrift(now) { unreachable = now; document.body.classList.toggle("adrift", now); }
 
       function drawList() {
-        const main = el("main", "", late ? el("div", "trouble", `${late.name}: ${late.words}`) : null);
-        if (!rows) main.append(el("p", "empty", unreachable ? "" : "Loading…"));
-        else if (!rows.length) main.append(el("p", "empty", "No sessions running."));
+        const kids = [late ? el("div", "trouble", `${late.name}: ${late.words}`) : null];
+        if (!rows) kids.push(el("p", "empty", unreachable ? "" : "Loading…"));
+        else if (!rows.length) kids.push(stay("none", "", () => el("p", "empty", "No sessions running.")));
         else {
           const order = ["asking", "working", "done"];
           const list = [...rows].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || (a.state === "asking" ? a.since - b.since : b.since - a.since));
           for (const r of list) {
-            const b = button(`row ${r.state}`, null, () => show(r.id), el("span", "project", r.project), dial(r.limited ? "limited" : r.state),
-              el("span", "title", r.title), el("span", "age", r.state === "asking" ? age(r.since) : stands(r)));
-            if (r.state !== "working" && r.line !== r.title) b.append(el("span", "line", r.line));
-            main.append(b);
+            const when = r.state === "asking" ? age(r.since) : stands(r), line = r.state !== "working" && r.line !== r.title ? r.line : "";
+            kids.push(stay("row " + r.id, [r.state, r.limited, r.project, r.title, when, line], () => button(`row ${r.state}`, null, () => show(r.id), el("span", "project", r.project), dial(r.limited ? "limited" : r.state),
+              el("span", "title", r.title), el("span", "age", when), line ? el("span", "line", line) : null)));
           }
         }
-        if (rows) { const t = tell(), n = noLimits(); if (t) main.append(t); if (n) main.append(n); }
+        if (rows) kids.push(stay("tell", bell, () => tell() || el("i")), stay("why", [!!usage, usage && usage.on, known().length > 0], () => noLimits() || el("i")));
         const n = (rows || []).filter((r) => r.state === "asking").length;
         const head = !rows ? "ClockOffice" : n ? `${n} need${n === 1 ? "s" : ""} you` : "Nothing needs you";
         app.className = "screen";
-        paint(el("header", "", el("div", "bar", el("div", "who", el("h1", "", head)), lockButton())), main, limits());
+        paint(stay("head", ["list", head], () => el("header", "", el("div", "bar", el("div", "who", el("h1", "", head)), lockButton()))), kids, limits());
       }
       // "Session", "62% used", "resets 21:30": one row of the table. Only a number of 80 or more stands out, and only the
       // plan's limits run out in red: a full context is no reason to wait.
@@ -547,11 +563,13 @@ enum PhonePage {
       const known = () => usage && usage.on ? [["Session", live(usage.session)], ["Week", live(usage.week)]].filter((x) => x[1]) : [];
       function limits() {
         const all = rows ? known() : [], mac = macGone();
-        if (!all.length) return mac.length ? el("div", "dock", el("div", "facts adrift", ...mac)) : null;
+        if (!all.length) return mac.length ? same("limits", el("div", "dock", el("div", "facts adrift", ...mac))) : null;
         // A reading older than a quarter of an hour says so.
         const old = usage.at && Date.now() / 1000 - usage.at > 900 ? el("div", "asof", `As of ${clock(usage.at)}`) : null;
-        return el("div", "dock", el("div", mac.length ? "facts adrift" : "facts", ...mac, ...all.flatMap(([name, x]) => fact(name, x.percent, x.resets ? `resets ${clock(x.resets)}` : "", true)), old));
+        return same("limits", el("div", "dock", el("div", mac.length ? "facts adrift" : "facts", ...mac, ...all.flatMap(([name, x]) => fact(name, x.percent, x.resets ? `resets ${clock(x.resets)}` : "", true)), old)));
       }
+      // The one that is there already, when this one reads the same.
+      const same = (key, node) => stay(key, node.outerHTML, () => node);
       // Why there are none: the last words of the list, where they are found once and are in nobody's way after.
       function noLimits() {
         if (!usage || known().length) return null;
@@ -620,6 +638,8 @@ enum PhonePage {
       }
 
       const wasOpen = "clockoffice-open";
+      // The last words of the sessions looked at, so one opened again is there at once. Gone with the lock and on leaving.
+      const met8 = new Map();
       function reopen() {
         // Kept until the list is there: a first request lost on the way forgot which session was open.
         if (!rows) return;
@@ -628,12 +648,24 @@ enum PhonePage {
       }
       function show(id) {
         listScroll = scroll.scrollTop; dropDock(); resume = place = null;
-        view = "session"; openId = id; limit = 8; said = null; lastSaid = ""; round++; take(id);
+        view = "session"; openId = id; limit = 8; said = met8.get(id) || null; lastSaid = ""; round++; take(id);
         if (late) { if (late.id === id) problem = late.words; late = null; }
         // Opened again after a lock, the step back to the list is there already.
-        if (!history.state || !history.state.session) history.pushState({ session: true }, "");
-        draw(); scroll.scrollTop = 0; tick(true);
+        if (!history.state || !history.state.session) step({ session: true });
+        draw(); if (said) toEndNow(); else scroll.scrollTop = 0; slide(1); tick(true);
       }
+      // From the Home Screen icon an iPhone has its own swipe back between steps of a page, and shows a white picture for
+      // the step before. So there the page takes no steps of its own, and the swipe is its own too.
+      const own = (navigator.standalone || matchMedia("(display-mode: standalone)").matches) && !/Android/.test(navigator.userAgent);
+      const step = (state) => { if (!own) history.pushState(state, ""); };
+      function stepBack() { if (!own) history.back(); else if (!liftLast()) { back(); slide(-1); } }
+      function slide(way) { if (own && !calm.matches && app.animate) app.animate([{ transform: `translateX(${way * 14}%)`, opacity: .4 }, { transform: "none", opacity: 1 }], { duration: 200, easing: "cubic-bezier(.2,.7,.2,1)" }); }
+      let edge = null;
+      document.addEventListener("touchstart", (e) => { const t = e.touches[0]; edge = own && e.touches.length === 1 && t.clientX < 26 && view === "session" && !overs.length ? { x: t.clientX, y: t.clientY, at: Date.now() } : null; }, { passive: true });
+      document.addEventListener("touchend", (e) => {
+        const t = e.changedTouches[0], a = edge; edge = null;
+        if (a && t.clientX - a.x > 60 && Math.abs(t.clientY - a.y) < (t.clientX - a.x) * .7 && Date.now() - a.at < 900) stepBack();
+      }, { passive: true });
       function back() {
         if (view !== "session") return;
         place = null; dropDock(); view = "list"; openId = null; said = null; lastSaid = ""; round++; draw(); scroll.scrollTop = listScroll;
@@ -642,51 +674,49 @@ enum PhonePage {
 
       function drawSession() {
         const r = (rows || []).find((x) => x.id === openId);
-        const now = JSON.stringify([openId, !!rows, r && { ...r, since: 0, mark: 0 }, said, unreachable && !(rows && said), r && r.limited && resets(), sent && [sent.id, sent.text, sent.n, sent.after], limit]);
-        const same = now === mainKey && scroll.parentNode === app; mainKey = now;
-        const main = same ? null : el("main", "");
-        if (same) { /* the line about the Mac is one of the facts under the message box, put in place by itself */ }
-        else if (!rows) main.append(el("p", "empty", unreachable ? "" : "Loading…"));
-        else if (!r) main.append(el("p", "empty", "This session has ended."));
+        const kids = [];
+        if (!rows) kids.push(el("p", "empty", unreachable ? "" : "Loading…"));
+        else if (!r) kids.push(stay("ended", "", () => el("p", "empty", "This session has ended.")));
         else {
-          if (!said) main.append(el("p", "empty", unreachable ? "" : "Loading…"));
+          if (!said) kids.push(el("p", "empty", unreachable ? "" : "Loading…"));
           else {
-            if (said.length >= limit && limit < 60) main.append(button("more", null, () => { limit = Math.min(60, limit + 16); tick(); }, "Earlier messages"));
-            for (const t of said) main.append(message(t));
+            if (said.length >= limit && limit < 60) kids.push(stay("more", "", () => button("more", null, () => { limit = Math.min(60, limit + 16); tick(); }, "Earlier messages")));
+            for (const t of said) kids.push(stay("turn " + t.id, t, () => message(t)));
           }
-          if (sent && sent.id === r.id) { if (lastYou() !== sent.after) sent = null; else main.append(message({ you: true, text: sent.text, pictures: 0, shots: sent.shots || [], n: sent.n || 0 })); }
-          if (said && !r.limited && (r.state === "working" || (sent && sent.id === r.id))) main.append(thinking());
-          if (r.ask && r.ask.kind === "questions") main.append(el("div", "ask", ...questions(r.ask)));
-          else if (r.ask && r.ask.kind === "plan") main.append(el("div", "ask said", el("div", "says", "Approve this plan?"), ...blocks(r.ask.plan || "")));
-          else if (r.ask) {
-            main.append(el("div", "ask", el("div", "says", `Allow ${r.ask.tool}?`), ...r.ask.parts.map((p) => el("div", "part", el("div", "name", p.name.replace(/_/g, " ")), el("pre", "", p.text))),
-              r.ask.more ? el("p", "foot", r.ask.more === 1 ? "One more request after this one" : `${r.ask.more} more requests after this one`) : null));
-          } else if (r.question) main.append(el("div", "ask", el("div", "says", r.question)));
-          if (r.limited) main.append(el("p", "foot", resets() ? `Waits until ${resets()}, when your plan's limit resets.` : "Waits until your plan's limit resets."));
+          if (sent && sent.id === r.id) { if (lastYou() !== sent.after) sent = null; else { const m = sent; kids.push(stay("sent", [m.text, m.after, m.n], () => message({ you: true, text: m.text, pictures: 0, shots: m.shots || [], n: m.n || 0 }))); } }
+          if (said && !r.limited && (r.state === "working" || (sent && sent.id === r.id))) kids.push(stay("think", "", thinking));
+          if (r.ask) {
+            // Ticked answers belong to the question drawn with them.
+            if (r.ask.kind === "questions" && (!quiz || quiz.id !== r.ask.id)) quizNo++;
+            kids.push(stay("ask", [r.ask, quizNo], () => asking(r.ask)));
+          } else if (r.question) kids.push(stay("question", r.question, () => el("div", "ask", el("div", "says", r.question))));
+          if (r.limited) kids.push(stay("foot", resets(), () => el("p", "foot", resets() ? `Waits until ${resets()}, when your plan's limit resets.` : "Waits until your plan's limit resets.")));
         }
-        const arrow = chevron();
         // At work, the dial and the dots in the conversation say it.
         const s = r && (r.state !== "working" || r.limited) ? stands(r) : "";
         app.className = r ? "screen " + r.state : "screen";
-        paint(el("header", "session", el("div", `bar ${r ? r.state : ""}`, button("back", "Back to all sessions", () => history.back(), arrow), r ? dial(r.limited ? "limited" : r.state) : null,
-          el("div", "who", el("h1", "", r ? r.title : rows ? "Ended" : ""), s ? el("div", "stands", s[0].toUpperCase() + s.slice(1)) : null), lockButton())), main, dockFor(r));
+        const title = r ? r.title : rows ? "Ended" : "", face = r ? r.limited ? "limited" : r.state : null;
+        paint(stay("head", ["session", title, face, s], () => el("header", "session", el("div", `bar ${r ? r.state : ""}`, button("back", "Back to all sessions", stepBack, chevron()), face ? dial(face) : null,
+          el("div", "who", el("h1", "", title), s ? el("div", "stands", s[0].toUpperCase() + s.slice(1)) : null), lockButton()))), kids, dockFor(r));
+      }
+      let quizNo = 0;
+      function asking(ask) {
+        if (ask.kind === "questions") return el("div", "ask", ...questions(ask));
+        if (ask.kind === "plan") return el("div", "ask said", el("div", "says", "Approve this plan?"), ...blocks(ask.plan || ""));
+        return el("div", "ask", el("div", "says", `Allow ${ask.tool}?`), ...ask.parts.map((p) => el("div", "part", el("div", "name", p.name.replace(/_/g, " ")), el("pre", "", p.text))),
+          ask.more ? el("p", "foot", ask.more === 1 ? "One more request after this one" : `${ask.more} more requests after this one`) : null);
       }
 
-      // The header and the conversation are drawn anew; the message box stays the same element, so typing goes on.
-      function paint(head, main, below) {
-        const was = scroll.scrollTop, on = document.activeElement, n = main && on && on.tagName === "TEXTAREA" ? [...scroll.querySelectorAll("textarea")].indexOf(on) : -1;
-        const along = {}; if (main) for (const s of scroll.querySelectorAll("[data-strip]")) if (s.scrollLeft) along[s.dataset.strip] = s.scrollLeft;
-        if (main) scroll.replaceChildren(main);
-        if (main) for (const s of scroll.querySelectorAll("[data-strip]")) if (along[s.dataset.strip]) s.scrollLeft = along[s.dataset.strip];
-        // Other words for a question were being typed: the new field takes over where the old one was.
-        if (n >= 0) { const t = scroll.querySelectorAll("textarea")[n]; if (t) { const [a, b] = [on.selectionStart, on.selectionEnd]; t.focus({ preventScroll: true }); t.setSelectionRange(a, b); } }
-        if (scroll.parentNode === app && (below ? below.parentNode === app : app.children.length === 2)) app.children[0].replaceWith(head);
-        else app.replaceChildren(...[head, scroll, below].filter(Boolean));
-        scroll.scrollTop = was;
+      function paint(head, kids, below) {
+        const was = scroll.scrollTop, main = stay("main", [view, openId], () => el("main"));
+        fill(main, kids.filter(Boolean)); fill(scroll, [main]); fill(app, [head, scroll, below].filter(Boolean));
+        if (scroll.scrollTop !== was) scroll.scrollTop = was;
+        for (const [k, n] of nodes) if (n.turn !== turnNo) nodes.delete(k);
+        turnNo++;
       }
 
       // What can be done with the open session: Allow and Deny, its own answers, a message box, or why there is nothing.
-      let mainKey = "", quiz = null;
+      let quiz = null;
       let dock = null, dockKey = "", draft = "", began = null, problem = "", going = null, sent = null;
       let files = [];          // what goes along: { name, blob, canvas, id, state: "going" | "there" | "failed" }
       // Half-typed words and half-ticked answers, by session: they outlive the lock, a look at another session, and
@@ -718,7 +748,7 @@ enum PhonePage {
       function dropDock() {
         leave();
         keep(openId);
-        dock = null; dockKey = draft = problem = mainKey = ""; began = going = sent = quiz = null; files = [];
+        dock = null; dockKey = draft = problem = ""; began = going = sent = quiz = null; files = [];
       }
       function dockFor(r) {
         if (!r) { if (going) clearTimeout(going.timer); going = null; dock = null; dockKey = ""; return null; }
@@ -728,7 +758,7 @@ enum PhonePage {
         const key = JSON.stringify([r.id, r.ask, asks ? r.mark : 0, r.options, r.canType, r.why, problem, going && going.label]);
         // These change while the user types: they are put in place by themselves, the box stays as it is.
         if (dock && key === dockKey) {
-          for (const [cls, n] of [[".next", next(r)], [".facts", context(r)]]) { const old = dock.querySelector(cls); if (old && n) old.replaceWith(n); else if (old) old.remove(); else if (n) dock[cls === ".next" ? "prepend" : "append"](n); }
+          for (const [cls, n] of [[".next", next(r)], [".facts", context(r)]]) { const old = dock.querySelector(cls); if (old && n) { if (old.outerHTML !== n.outerHTML) old.replaceWith(n); } else if (old) old.remove(); else if (n) dock[cls === ".next" ? "prepend" : "append"](n); }
           return dock;
         }
         const typing = dock && document.activeElement && dock.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA";
@@ -774,7 +804,8 @@ enum PhonePage {
       function next(r) {
         if (r.state === "asking") return null;
         const n = (rows || []).filter((x) => x.state === "asking" && x.id !== r.id).sort((a, b) => a.since - b.since)[0];
-        return n ? button("next", null, () => show(n.id), el("span", "", "Next: ", n.title), el("i", "", age(n.since))) : null;
+        if (!n) return null;
+        const b = button("next", null, () => show(n.id), el("span", "", "Next: ", n.title), el("i", "", age(n.since))); b.dataset.to = n.id; return b;
       }
       // The context and the model that has it, as the list has the plan's limits.
       function context(r) {
@@ -894,6 +925,8 @@ enum PhonePage {
         }));
         refit();
       }
+      const gauge = el("textarea", "gauge"); gauge.rows = 1; gauge.tabIndex = -1; gauge.setAttribute("aria-hidden", "true"); document.body.append(gauge);
+      let typedAt = 0, heldAt = 0;
       function box(r, hint, out) {
         const t = el("textarea"), go = button("go", "Send", send);
         t.rows = 1; t.value = draft; t.placeholder = hint || (r.state === "asking" ? "Type a reply" : "Message"); t.maxLength = 2000; t.setAttribute("aria-label", t.placeholder);
@@ -902,14 +935,18 @@ enum PhonePage {
         const fit = () => {
           // The box grows over the conversation: who reads its end keeps it in sight.
           const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
-          go.disabled = !ready(); t.style.height = "auto"; t.style.height = t.scrollHeight + "px";
+          go.disabled = !ready();
+          // Measured on a twin out of sight: made small for a moment to be measured, the box itself moved everything.
+          gauge.style.width = t.clientWidth + "px"; gauge.value = t.value;
+          const high = gauge.scrollHeight + "px"; if (!t.clientWidth || t.style.height === high) return;
+          t.style.height = high;
           if (atEnd && view === "session") toEndNow();
         };
         t.addEventListener("input", () => {
           // The question as it stood when the first letter was typed is the one this answers.
           const now = (rows || []).find((x) => x.id === openId);
           if (!draft.trim() && now) began = { mark: now.mark, asking: now.state === "asking" };
-          draft = t.value; fit(); keep(openId);
+          typedAt = Date.now(); draft = t.value; fit(); keep(openId);
         });
         // Return makes a new line, as in any phone chat; the round button sends. On a keyboard with keys, ⌘Return does too.
         t.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); send(); } });
@@ -996,7 +1033,7 @@ enum PhonePage {
       }
       // What lies over the page. The phone's step back closes the topmost first, not the session under it.
       const overs = [];
-      function lay(node) { overs.push(node); document.body.append(node); history.pushState({ session: view === "session", over: true }, ""); }
+      function lay(node) { overs.push(node); document.body.append(node); step({ session: view === "session", over: true }); }
       const liftLast = () => { const n = overs.pop(); if (n) n.remove(); return !!n; };
       const X = "M4 4l12 12M16 4 4 16";
       const copyOf = (c) => { const k = el("canvas"); k.width = c.width; k.height = c.height; k.getContext("2d").drawImage(c, 0, 0); return k; };
@@ -1004,7 +1041,7 @@ enum PhonePage {
       // Pictures over the whole screen: pinch or tap twice to come closer, drag to look round, swipe to the next one.
       // `all`: each with what there is of it now, and where to fetch it large.
       function gallery(all, at) {
-        const box = el("div", "big"), nth = el("div", "nth"), shut = button("shut", "Close the picture", () => history.back(), icon("0 0 20 20", 20, X));
+        const box = el("div", "big"), nth = el("div", "nth"), shut = button("shut", "Close the picture", stepBack, icon("0 0 20 20", 20, X));
         box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "Picture");
         let c = null, n = at, k = 1, fit = 1, x = 0, y = 0;
         const put = () => {
@@ -1068,7 +1105,7 @@ enum PhonePage {
           const b = waiting.shift(), k = b.dataset.look; if (!b.isConnected || shown.get(k)) continue;
           fetching++; const mine = {}; shown.set(k, mine);
           fetchCanvas("/api/picture?k=" + k).then((c) => {
-            fetching--; if (shown.get(k) === mine) { if (c) shown.set(k, c); else shown.delete(k); }
+            fetching--; if (shown.get(k) === mine) { if (c) shown.set(k, c); else { shown.delete(k); setTimeout(() => { if (b.isConnected && !b.firstChild) sight.observe(b); }, 5000); } }
             if (c) for (const o of document.querySelectorAll(".look")) if (o.dataset.look === k && !o.firstChild) o.append(copyOf(c));
             pull();
           });
@@ -1085,7 +1122,7 @@ enum PhonePage {
         });
         return box;
       }
-      function clearPictures() { shown.clear(); waiting.length = 0; while (liftLast()) { /* all of them */ } }
+      function clearPictures() { met8.clear(); nodes.clear(); scroll.replaceChildren(); shown.clear(); waiting.length = 0; while (liftLast()) { /* all of them */ } }
 
       const lastYou = () => { const y = (said || []).filter((t) => t.you).pop(); return y ? y.id : ""; };
 
@@ -1218,14 +1255,22 @@ enum PhonePage {
         const gone = !list || (id && !words), a = list ? JSON.stringify(list.data) : lastSessions;
         const b = words && words.status === 200 ? JSON.stringify(words.data) : lastSaid;
         if (a === lastSessions && b === lastSaid && gone === unreachable && use === lastUsage && !toEnd && !place && !resume) return;
+        // While the user types, the conversation above stands still; what came in is shown at the first pause. A question
+        // is not kept back.
+        const then = (rows || []).find((x) => x.id === id), now = list && id && list.data.find((x) => x.id === id);
+        if (!toEnd && then && now && said && gone === unreachable && Date.now() - typedAt < 1800 && then.state === now.state && JSON.stringify(then.ask) === JSON.stringify(now.ask)) {
+          heldAt = heldAt || Date.now(); if (Date.now() - heldAt < 15000) return;
+        }
+        heldAt = 0;
+        const again = unreachable && !gone;
         const fromEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight;
         const earlier = said && words && words.status === 200 && said.length && words.data.length > said.length && words.data[0].id !== said[0].id;
         adrift(gone); lastSessions = a; lastSaid = b;
         if (plan && plan.status === 200) { usage = plan.data; lastUsage = use; }
         if (list) rows = list.data;
-        if (words && words.status === 200) said = words.data;
+        if (words && words.status === 200) { said = words.data; met8.set(id, said.slice(-8)); if (met8.size > 12) met8.delete(met8.keys().next().value); }
         draw();
-        if (view === "session" && (toEnd || fromEnd < 80)) toEndNow();
+        if (view === "session" && (toEnd || (fromEnd < 80 && !touching))) toEndNow();
         else if (earlier) scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - fromEnd;
         // Back from another app: where the user was reading, once there is something to read.
         if (place && rows && (view === "list" || said)) {
@@ -1233,20 +1278,29 @@ enum PhonePage {
           place = null;
         }
         if (resume && view === "list") reopen();
+        // It was away: perhaps for an update.
+        if (again) look();
       }
+
+      let touching = false;
+      for (const [n, v] of [["touchstart", true], ["touchend", false], ["touchcancel", false]]) document.addEventListener(n, (e) => { touching = v || e.touches.length > 0; }, { passive: true });
 
       const glass = window.visualViewport;
       // Opened from the home screen, the whole page shrinks with the keyboard: its full height is remembered, per way up.
-      let tall = 0, wide = 0;
+      let tall = 0, wide = 0, seen = "";
       function fitGlass() {
-        const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+        if (glass.scale > 1.01) return;
         if (window.innerWidth !== wide) { wide = window.innerWidth; tall = 0; }
         tall = Math.max(tall, window.innerHeight, glass.height);
-        const keys = tall - glass.height > 120;
-        document.documentElement.style.setProperty("--high", glass.height + "px");
-        document.documentElement.style.setProperty("--top", glass.offsetTop + "px");
-        document.body.classList.toggle("typing", keys);
-        if (atEnd && view === "session") toEndNow();
+        const keys = tall - glass.height > 120, high = Math.round(glass.height), top = Math.round(glass.offsetTop), now = `${high} ${top} ${keys}`;
+        // The phone tells this with every letter; only a real change moves anything.
+        if (now !== seen) {
+          const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80; seen = now;
+          document.documentElement.style.setProperty("--high", high + "px");
+          document.documentElement.style.setProperty("--top", top + "px");
+          document.body.classList.toggle("typing", keys);
+          if (atEnd && view === "session") toEndNow();
+        }
         if (!keys && window.scrollY) window.scrollTo(0, 0);
       }
       if (glass) { glass.addEventListener("resize", fitGlass); glass.addEventListener("scroll", fitGlass); fitGlass(); }
@@ -1262,6 +1316,19 @@ enum PhonePage {
       addEventListener("online", () => { if (lost) { lost = false; away(); look(); } });
       addEventListener("offline", () => { if (lost) { lost = false; away(); } });
 
+      // After an update of ClockOffice an open page was still the old one, until it was closed and opened by hand. It
+      // comes in anew by itself, once for each version, when nothing typed could be lost.
+      async function newer(page) {
+        const mine = (document.querySelector("meta[name=page]") || {}).content;
+        if (!page || !mine || page === mine || draft.trim() || files.length || code) return false;
+        try {
+          if (sessionStorage.getItem("clockoffice-page") === page) return false;
+          sessionStorage.setItem("clockoffice-page", page);
+          if (view === "session") localStorage.setItem(wasOpen, JSON.stringify({ id: openId, at: Date.now() }));
+          if ("caches" in window) await caches.delete("clockoffice-page");
+        } catch { return false; }
+        location.reload(); return true;
+      }
       let looks = 0;            // only the latest look counts: an old one that timed out locked a page that worked again
       async function look() {
         const mine = ++looks;
@@ -1272,7 +1339,7 @@ enum PhonePage {
         clearTimeout(slow);
         if (mine !== looks || document.hidden) return;
         if (r && r.status === 200 && view === "door" && !busy && (lost || length !== r.data.digits || /^Connecting/.test((document.querySelector(".door > p") || {}).textContent))) { length = r.data.digits; if (!code && !r.data.blocked && !r.data.unlocked) door(); }
-        if (busy) return;
+        if (busy || (r && r.status === 200 && await newer(r.data.page))) return;
         if (r && r.status === 200 && r.data.unlocked) {
           until = performance.now() + r.data.left * 1000;
           if (view === "door") { view = "list"; lost = false; press = null; }
@@ -1291,7 +1358,7 @@ enum PhonePage {
           // Nothing of a session stays in the page meanwhile; a half-typed reply does. An answer pressed just now goes out.
           if (view !== "door") {
             if (!place && (view === "list" ? rows : said)) place = { id: openId, top: scroll.scrollTop, atEnd: scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80 };
-            leave(); rows = said = null; lastSessions = lastSaid = ""; app.replaceChildren(); clearPictures(); mainKey = ""; dock = null; dockKey = ""; }
+            leave(); rows = said = null; lastSessions = lastSaid = ""; app.replaceChildren(); clearPictures(); dock = null; dockKey = ""; }
           return;
         }
         shownAgain();

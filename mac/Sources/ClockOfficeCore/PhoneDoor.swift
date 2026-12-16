@@ -58,7 +58,7 @@ public final class PhoneDoor: @unchecked Sendable {
     /// A picture Claude named or looked at: what the phone asks for it by (another one once the file changes), and its shape.
     public struct Look: Codable, Equatable, Sendable { public var k: String, w: Int, h: Int }
     /// `digits`: how long the passcode is (0: not known), so the page can draw that many dots, as the phone's own lock does.
-    struct State: Codable { var unlocked: Bool, left: Double, blocked: Bool, digits: Int }
+    struct State: Codable { var unlocked: Bool, left: Double, blocked: Bool, digits: Int, page: String? = nil }
 
     public let gate: PhoneGate
     private let conversation: @Sendable (Session, Int) -> [Turn]
@@ -150,7 +150,7 @@ public final class PhoneDoor: @unchecked Sendable {
         switch (r.method, r.path) {
         case ("GET", "/api/state"):
             let left = gate.left(token)
-            return .json(State(unlocked: left != nil, left: left ?? 0, blocked: gate.isBlocked, digits: gate.length ?? 0))
+            return .json(State(unlocked: left != nil, left: left ?? 0, blocked: gate.isBlocked, digits: gate.length ?? 0, page: PhonePage.edition))
         case ("GET", "/api/parting"):
             // Held until this Mac is about to go, or for a while. It says nothing of any session, so no passcode.
             struct Told: Codable { var why: String? }
